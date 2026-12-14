@@ -43,7 +43,7 @@ func runTests() throws {
         send(p.panel,right ? .rightMouseDown : .leftMouseDown,pt)
         send(p.panel,right ? .rightMouseUp : .leftMouseUp,pt,1.09)
     }
-    func snap(_ id: String, _ offset: Point, _ width: Int, _ height: Int) throws {
+    func render(_ id: String, _ offset: Point, _ width: Int, _ height: Int) -> NSBitmapImageRep {
         let image = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
         let context = NSGraphicsContext(bitmapImageRep:image)!
         let ctx = context.cgContext
@@ -62,6 +62,10 @@ func runTests() throws {
             ctx.draw(cached.cgImage!,in:view.bounds)
             ctx.restoreGState()
         }
+        return image
+    }
+    func snap(_ id: String, _ offset: Point, _ width: Int, _ height: Int) throws {
+        let image = render(id, offset, width, height)
         try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"qa/"+id+".png"))
     }
     setup()
@@ -149,6 +153,23 @@ func runTests() throws {
     let seats = party.pets.map(\.feet)
     advance(13)
     try snap("campfire",fire.center-Point(x:153,y:46),306,206)
+    if CommandLine.arguments.contains("--export-camp") {
+        // Capture the actual camp panels at their native update rate, 10 fps.
+        let count = 30, w = 306, h = 206
+        let strip = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h*count,
+            bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,
+            colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+        let ctx = NSGraphicsContext(bitmapImageRep:strip)!.cgContext
+        ctx.setFillColor(NSColor.black.cgColor)
+        ctx.fill(Rect(x:0,y:0,width:w,height:h*count))
+        ctx.interpolationQuality = .none
+        for frame in 0..<count {
+            let image = render("campfire", fire.center-Point(x:153,y:46), w, h)
+            ctx.draw(image.cgImage!, in:Rect(x:0,y:h*(count-1-frame),width:w,height:h))
+            advance(3)
+        }
+        try strip.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"qa/camp-strip.png"))
+    }
     let tray = NSMenu()
     party.menuNeedsUpdate(tray)
     precondition(tray.item(withTag:98)?.target === party && tray.item(withTag:99)?.target === party)

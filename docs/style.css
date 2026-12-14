@@ -1,39 +1,59 @@
 *{box-sizing:border-box}
-html{background:#090626;color:#fff;color-scheme:dark}
-html:lang(en) [lang=ko],html:lang(ko) [lang=en]{display:none}
-body{margin:0;position:relative;isolation:isolate;min-height:max(650px,100svh);text-align:center;font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
-#landscape{position:absolute;inset:0;z-index:-2;width:100%;height:100%;image-rendering:pixelated}
-main{position:absolute;top:30%;left:0;width:100%;transform:translateY(-50%);text-shadow:0 2px #100829}
-.crest{display:block;margin:0 auto;width:clamp(60px,9svh,94px);image-rendering:pixelated}
-h1{width:min(82vw,76svh,760px);margin:0 auto;filter:drop-shadow(0 4px #8054c8) drop-shadow(0 5px #0c0427)}
-h1 img{display:block;width:100%}
-p{margin:0}
-.intro{margin:clamp(22px,3.2svh,34px) auto clamp(29px,4.3svh,50px);font-size:clamp(15px,1.45vw,21px);letter-spacing:.015em;color:#eeeaff}
-.buttons{display:flex;justify-content:center;gap:20px}
+html{color-scheme:dark;background:#000;color:white}
+body{margin:0;min-height:100svh;display:flex;flex-direction:column;position:relative;isolation:isolate;align-items:center;text-align:center;font-family:monospace}
+img,canvas,svg image,.tree,.vine{image-rendering:pixelated}
+canvas{display:block;max-width:100%;height:auto}
+.screen-reader{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.garden{position:absolute;overflow:hidden;inset:0;z-index:-1;pointer-events:none}
+.garden>div{position:absolute;top:0;bottom:0;width:min(29vw,45svh,480px)}
+.left{left:0}
+.right{right:0;transform:scaleX(-1)}
+.tree,.vine{position:absolute;background-repeat:no-repeat}
+.tree{width:122%;aspect-ratio:246/218;background-image:url(trees.png);background-size:260.163% auto;background-position:0 0;left:-33%;top:6%;transform:scaleX(-1)}
+.vine{width:min(100%,max(20vw,50vw - 300px));aspect-ratio:152/174;background-image:url(garden.png);background-size:421.0526% auto;background-position:10.24% 7.18%;bottom:5%;left:-4%;transform:scaleX(-1);clip-path:polygon(0 0,80% 0,80% 45%,100% 45%,100% 100%,0 100%);mix-blend-mode:screen}
+main{margin:auto 0;padding:clamp(36px,7vh,102px) 0 36px;width:min(92%,740px);display:flex;flex-direction:column;align-items:center}
+h1{display:block;width:min(82vw,65svh,600px);margin:0}
+h1 svg{display:block;width:100%}
+.intro{font-size:clamp(14px,2vw,23px);margin:12px auto 0;max-width:92%}
+.intro canvas{width:min(80vw,420px)}
+.camp{width:min(94vw,55svh,540px);position:relative;display:block;margin:1.75svh auto}
+.camp img{display:block;width:100%;height:auto}
+@media(prefers-reduced-motion:no-preference){
+ .camp::after{content:"";position:absolute;inset:0;image-rendering:pixelated;background:url(camp-strip.png) 50% 0 / 100% 3000% no-repeat;animation:campfire 3s steps(30,jump-none) infinite}
+}
+@keyframes campfire{to{background-position:50% 100%}}
+.downloads{display:flex;align-items:stretch;justify-content:center;gap:20px}
 a{color:inherit;text-decoration:none}
-.buttons a{display:flex;flex-direction:column;align-items:center;justify-content:center;width:258px;height:86px;background:#09071cf5;border:3px solid;box-shadow:0 5px #090521;position:relative}
+.downloads a{display:flex;flex-direction:column;align-items:center;justify-content:center;width:274px;min-height:90px;gap:5px;border:3px solid #fff;background:#000;padding:12px 6px}
 strong{display:flex;align-items:center;gap:12px;font-size:18px}
-strong svg{fill:currentColor;width:22px;height:22px}
-small{display:block;color:#c4bce4;font-size:12px;margin-top:8px}
-.buttons a:is(:hover,:focus-visible){color:#ffe76d;outline:none;background:#171035;transform:translateY(-2px)}
-.buttons a:active{transform:translateY(3px);box-shadow:none}
-.party{pointer-events:none;image-rendering:pixelated;position:absolute;left:50%;top:84%;width:min(94vw,52svh,550px);transform:translate(-50%,-78%)}
-footer{position:absolute;bottom:max(16px,3svh,env(safe-area-inset-bottom));width:100%;color:#c7c2e6;text-shadow:1px 1px 2px #090626;font-size:14px}
-footer div span{color:#b996ff;font-size:12px;margin:0 14px}
-footer a:is(:hover,:focus-visible){text-decoration:underline;color:#fff}
-footer p{font:12px/1.45 system-ui,sans-serif;color:#b0abc7;margin:7px auto 0;width:92%;text-wrap:balance}
-html:lang(ko) body{font-family:system-ui,sans-serif;word-break:keep-all}
-@media(max-width:600px){
- main{top:31%}
- h1{width:90vw}
- .crest{width:68px}
- .intro{font-size:clamp(12px,3.75vw,16px);margin:21px 0 28px}
- .buttons{flex-direction:column;align-items:center;gap:13px}
- .buttons a{height:70px;width:min(77vw,268px);border-width:2px}
- strong{font-size:16px}
- strong svg{width:19px;height:19px}
- small{font-size:11px;margin-top:5px}
- .party{width:min(95vw,46svh)}
- footer{bottom:max(13px,2svh,env(safe-area-inset-bottom));font-size:13px}
- footer p{font-size:11px}
+strong canvas{height:24px;width:auto}
+strong svg{fill:currentColor;width:24px;height:24px}
+small{font:13px/1.35 system-ui,sans-serif;color:#ccc}
+a:is(:hover,:focus-visible){color:#ffed00;outline:none}
+.downloads a:is(:hover,:focus-visible){border-color:currentColor}
+a:is(:hover,:focus-visible) canvas{filter:brightness(0) saturate(100%) invert(90%) sepia(97%) saturate(3000%) hue-rotate(2deg) brightness(105%)}
+footer{padding:0 18px 26px;color:#ababab;font:12px/1.5 system-ui,sans-serif}
+footer p{margin:1px auto;max-width:min(90vw,620px);text-wrap:balance}
+nav{display:flex;align-items:center;justify-content:center;gap:18px;color:#fff;font:16px monospace;margin-bottom:10px}
+nav canvas{height:22px;width:auto}
+@media(max-width:1050px){
+ .garden>div{width:23vw}
+ footer p{max-width:58vw}
+ .tree{top:1%}
+ .vine{bottom:0;width:84%}
+ h1{width:min(63vw,530px)}
+ .intro canvas{width:min(52vw,395px)}
+}
+@media(max-width:730px){
+ strong canvas{height:min(6vw,23px)}
+ .downloads{flex-direction:column;gap:14px}
+ .downloads a{min-height:74px;border-width:2px;width:min(80vw,262px)}
+ .camp{margin:3svh auto;width:min(100vw,48svh,400px)}
+ .tree{top:-2%;width:142%;left:-55%}
+ .vine{bottom:10%;width:124%;left:-44%}
+ main{padding:clamp(74px,19vw,125px) 0 38px}
+ h1{width:78vw}
+ .intro canvas{width:min(73vw,340px)}
+ footer{font-size:11px;padding-bottom:18px}
+ footer p{max-width:86vw}
 }
