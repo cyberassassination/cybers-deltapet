@@ -20,6 +20,6 @@ Game assets are distributed inside the application. For local builds, copy the a
 - On macOS with the Apple command line tools and Python 3, run `./build.sh` or `./packaging/mac.sh` for the universal disk image. Run `./test.sh` in a desktop session. Use `build/PartyTests --export-camp` to capture the campfire frames for the website in `qa/camp-strip.png`. With FFmpeg and screen capture access, `./qa/check-live.sh regression` compares the app's own window captures.
 - On Windows with .NET 8 SDK, Python 3 and Inno Setup 6, run `dotnet publish Windows/DesktopParty.csproj -c Release -r win-x64 --self-contained true -o build/win`, then `python packaging/resources.py build/win/Resources`. Compile `packaging/windows.iss`. Run `DeltaPet.exe --self-test --output checks` for the rendering checks.
 
-The site uses the Chapter 5 Garden scenery and in-game bitmap lettering. Its campfire scene comes from the app, using the original couch, wind and Dark Sanctuary poses.
+The site uses the Chapter 5 Garden scenery and in-game bitmap lettering. Its campfire scene comes from the app, using Kris’s couch pose, the Dark World adaptation of Susie’s wind poses and Ralsei’s Dark Sanctuary pose. Both builds verify all camp frames against the approved Dark World set to avoid switching outfits while resting.
 
 Unofficial fan app. DELTARUNE © Toby Fox and respective creators. Game materials remain the property of their respective owners. [Fireplace sound loop by PagDev](https://opengameart.org/content/fireplace-sound-loop) (CC0).

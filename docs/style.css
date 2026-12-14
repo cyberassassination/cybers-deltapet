@@ -19,7 +19,7 @@ h1 svg{display:block;width:100%}
 .camp{width:min(94vw,55svh,540px);position:relative;display:block;margin:1.75svh auto}
 .camp img{display:block;width:100%;height:auto}
 @media(prefers-reduced-motion:no-preference){
- .camp::after{content:"";position:absolute;inset:0;image-rendering:pixelated;background:url(camp-strip.png) 50% 0 / 100% 3000% no-repeat;animation:campfire 3s steps(30,jump-none) infinite}
+ .camp::after{content:"";position:absolute;inset:0;image-rendering:pixelated;background:url(camp-strip.png?v=1.3.1) 50% 0 / 100% 3000% no-repeat;animation:campfire 3s steps(30,jump-none) infinite}
 }
 @keyframes campfire{to{background-position:50% 100%}}
 .downloads{display:flex;align-items:stretch;justify-content:center;gap:20px}
