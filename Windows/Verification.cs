@@ -46,6 +46,7 @@ internal static class Verification
             void Capture(string name, Action<DrawingContext> paint)
             {
                 var visual = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
                 using (var dc = visual.RenderOpen())
                     paint(dc);
                 var bitmap = new RenderTargetBitmap(900, 500, 96, 96, PixelFormats.Pbgra32);
@@ -79,14 +80,77 @@ internal static class Verification
             var near = new Bolt(new Point(200, 200), new Point(205, 200), 2, -1);
             if (near.Path.Max(p => (p.P - new Point(200, 200)).Length) < 40)
                 throw new Exception("Near target arc absent");
-            party.ToggleRest();
-            var positions = party.Pets.Select(p => p.Feet).ToArray();
-            for (int i = 0; i < 8; i++)
+            party.Audio.Muted = false;
+            party.Audio.Play("charge");
+            party.Audio.Pause(true);
+            party.Audio.Muted = true;
+            party.Audio.Pause(false);
+            if (party.Audio.ActiveOneShots != 0)
+                throw new Exception("Master mute retained or resumed an active sound");
+            party.Audio.Muted = false;
+            party.Audio.Play("sword");
+            party.Audio.Pause(true);
+            party.Audio.StopOneShots();
+            party.Audio.Pause(false);
+            if (party.Audio.ActiveOneShots != 0)
+                throw new Exception("Cancelled sound resumed");
+            party.Audio.Muted = true;
+            var held = party.Pets.First(p => p.Id == "susie");
+            held.Held = true;
+            held.Action = 20;
+            var heldPosition = held.Feet;
+            for (int i = 0; i < 100; i++)
                 party.Step();
-            if (party.Pets.Where((p, i) => p.Feet != positions[i]).Any())
-                throw new Exception("Rest characters moved");
+            if (held.Action != 20 || held.Feet != heldPosition)
+                throw new Exception("Held character advanced charge or position");
+            held.Held = false;
+            held.Action = -1;
+            party.ToggleRest();
+            foreach (var screen in Native.Screens())
+            foreach (
+                var edge in new[]
+                {
+                    screen.TopLeft,
+                    screen.TopRight,
+                    screen.BottomLeft,
+                    screen.BottomRight,
+                }
+            )
+            {
+                party.FireCenter = new Point(
+                    Math.Clamp(edge.X, screen.Left + .5, screen.Right - .5),
+                    Math.Clamp(edge.Y, screen.Top + .5, screen.Bottom - .5)
+                );
+                party.Seat();
+                var positions = party.Pets.Select(p => p.Feet).ToArray();
+                var center = party.FireCenter;
+                if (!screen.Contains(party.CampBounds()))
+                    throw new Exception("Camp formation extends outside screen at " + edge);
+                for (int i = 0; i < 180; i++)
+                    party.Step();
+                if (
+                    party.Pets.Where((p, i) => p.Feet != positions[i]).Any()
+                    || party.FireCenter != center
+                )
+                    throw new Exception("Rest formation moved after screen refresh at " + edge);
+            }
             party.FireCenter = new Point(450, 300);
-            Capture("campfire", party.DrawFire);
+            party.Seat();
+            Capture(
+                "campfire",
+                dc =>
+                {
+                    var displays = Native.Screens();
+                    dc.PushTransform(
+                        new TranslateTransform(
+                            450 - party.FireCenter.X + displays.Min(s => s.Left),
+                            300 - party.FireCenter.Y + displays.Min(s => s.Top)
+                        )
+                    );
+                    party.Draw(dc);
+                    dc.Pop();
+                }
+            );
             party.ToggleRest();
             File.WriteAllText(
                 Path.Combine(output, "result.json"),
@@ -103,7 +167,9 @@ internal static class Verification
                             "rude buster trail",
                             "eight impact fragments",
                             "near target arc",
-                            "rest seats stay fixed",
+                            "rest edge formations stay fixed through 180 ticks",
+                            "held character charge and position frozen",
+                            "master mute and cancellation clear one-shot players",
                         },
                     },
                     new JsonSerializerOptions { WriteIndented = true }

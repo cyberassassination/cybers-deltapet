@@ -128,6 +128,8 @@ internal sealed class Party : IDisposable
             original = pet.Feet;
             moving = false;
             pressed = true;
+            pet.Held = true;
+            Audio.StopOneShots();
             down = DateTime.UtcNow;
             w.CaptureMouse();
             e.Handled = true;
@@ -144,10 +146,8 @@ internal sealed class Party : IDisposable
                 if (Rest)
                 {
                     var desired = FireCenter + (original + delta - pet.Feet);
-                    var change = Clamp(desired) - FireCenter;
-                    FireCenter += change;
-                    foreach (var p in Pets)
-                        p.Feet += change;
+                    FireCenter = desired;
+                    Seat();
                 }
                 else
                     pet.Feet = Clamp(original + delta);
@@ -161,13 +161,18 @@ internal sealed class Party : IDisposable
             if (!pressed)
                 return;
             pressed = false;
+            pet.Held = false;
             w.ReleaseMouseCapture();
             if (!moving && (DateTime.UtcNow - down).TotalSeconds < .33)
                 Attack(pet);
             Save();
             e.Handled = true;
         };
-        w.LostMouseCapture += (_, _) => pressed = false;
+        w.LostMouseCapture += (_, _) =>
+        {
+            pressed = false;
+            pet.Held = false;
+        };
         w.MouseRightButtonUp += (_, e) =>
         {
             OpenChooser(pet);
@@ -233,6 +238,7 @@ internal sealed class Party : IDisposable
         Hidden = !Hidden;
         if (Hidden)
         {
+            Audio.StopOneShots();
             CloseChooser();
             overlay.Hide();
             foreach (var p in Pets)
@@ -290,12 +296,15 @@ internal sealed class Party : IDisposable
         if (clock % 90 == 0)
         {
             ResizeOverlay();
-            foreach (var p in Pets)
-                p.Feet = Clamp(p.Feet);
+            if (Rest)
+                Seat();
+            else
+                foreach (var p in Pets.Where(p => !p.Held))
+                    p.Feet = Clamp(p.Feet);
         }
         if (Hidden || chooser != null)
             return;
-        foreach (var p in Pets.Where(p => p.Enabled))
+        foreach (var p in Pets.Where(p => p.Enabled && !p.Held))
         {
             p.Tick++;
             if (p.Action >= 0)
@@ -499,6 +508,7 @@ internal sealed class Party : IDisposable
     internal void ToggleRest()
     {
         Rest = !Rest;
+        Audio.StopOneShots();
         Bolts.Clear();
         foreach (var p in Pets)
             p.Action = -1;
@@ -518,7 +528,7 @@ internal sealed class Party : IDisposable
         stage.InvalidateVisual();
     }
 
-    void Seat()
+    internal void Seat()
     {
         var enabled = Pets.Where(p => p.Enabled)
             .OrderBy(p =>
@@ -537,6 +547,63 @@ internal sealed class Party : IDisposable
                 : 33;
             enabled[i].Feet = FireCenter + new Vector(x * Scale, x == 0 ? -25 * Scale : -8 * Scale);
         }
+        // Translate the complete scene once; never clamp individual seated pets.
+        var bounds = CampBounds();
+        var screen = screens.FirstOrDefault(s => s.Contains(FireCenter));
+        if (screen.Width == 0)
+            screen = screens
+                .OrderBy(s =>
+                    (
+                        new Point(s.Left + s.Width / 2, s.Top + s.Height / 2) - FireCenter
+                    ).LengthSquared
+                )
+                .First();
+        double dx =
+            bounds.Width > screen.Width
+                ? screen.Left + (screen.Width - bounds.Width) / 2 - bounds.Left
+                : Math.Clamp(bounds.Left, screen.Left, screen.Right - bounds.Width) - bounds.Left;
+        double dy =
+            bounds.Height > screen.Height
+                ? screen.Top + (screen.Height - bounds.Height) / 2 - bounds.Top
+                : Math.Clamp(bounds.Top, screen.Top, screen.Bottom - bounds.Height) - bounds.Top;
+        var shift = new Vector(dx, dy);
+        FireCenter += shift;
+        foreach (var pet in enabled)
+            pet.Feet += shift;
+    }
+
+    internal Rect CampBounds()
+    {
+        var bounds = new Rect(
+            FireCenter.X - 55 * Scale,
+            FireCenter.Y - 50 * Scale,
+            110 * Scale,
+            76 * Scale
+        );
+        foreach (var pet in Pets.Where(p => p.Enabled))
+        {
+            double halfWidth = (pet.Id == "susie" ? 15 : 12),
+                height = pet.Id == "susie" ? 43 : 41;
+            foreach (var key in new[] { pet.Id + "_sit", pet.Id + "_glance" })
+                if (Assets.Sprites.TryGetValue(key, out var frames))
+                    foreach (var frame in frames)
+                    {
+                        halfWidth = Math.Max(
+                            halfWidth,
+                            Math.Max(frame.X, frame.Image.PixelWidth - frame.X)
+                        );
+                        height = Math.Max(height, frame.Y);
+                    }
+            bounds.Union(
+                new Rect(
+                    pet.Feet.X - halfWidth * Scale,
+                    pet.Feet.Y - height * Scale,
+                    halfWidth * 2 * Scale,
+                    (height + 2) * Scale
+                )
+            );
+        }
+        return bounds;
     }
 
     internal void DrawFire(DrawingContext dc)
@@ -544,31 +611,108 @@ internal sealed class Party : IDisposable
         var c = Bolt.Local(FireCenter, offset);
         dc.PushTransform(new TranslateTransform(c.X, c.Y));
         dc.PushTransform(new ScaleTransform(Scale, Scale));
-        dc.DrawEllipse(
-            new SolidColorBrush(Color.FromArgb(30, 255, 124, 22)),
-            null,
-            new Point(0, -6),
-            30,
-            16
-        );
-        for (int i = 0; i < 5; i++)
-            dc.DrawRectangle(
-                new SolidColorBrush(Color.FromRgb(96, 53, 39)),
-                null,
-                new Rect(-17 + i * 6, 1 + (i % 2) * 2, 10, 4)
+        double t = clock / 3;
+        double heat = .90 + .08 * Math.Sin(t * 1.8) + .06 * Math.Sin(t * .71);
+        static Color Ink(int rgb, double alpha = 1) =>
+            Color.FromArgb(
+                (byte)Math.Clamp(alpha * 255, 0, 255),
+                (byte)(rgb >> 16),
+                (byte)(rgb >> 8),
+                (byte)rgb
             );
-        for (int x = -11; x <= 11; x += 3)
+        void Box(int x, int y, int w, int h, int rgb, double alpha = 1) =>
+            dc.DrawRectangle(new SolidColorBrush(Ink(rgb, alpha)), null, new Rect(x, -y - h, w, h));
+        void Glow(double y, double radius, double alpha, double squash = 1)
         {
-            int h =
-                7 + (int)(8 * (1 + Math.Sin(clock * .33 + x * 1.7)) / 2) + (11 - Math.Abs(x)) / 2;
-            dc.DrawRectangle(Brushes.OrangeRed, null, new Rect(x, -h, 3, h + 2));
-            dc.DrawRectangle(Brushes.Orange, null, new Rect(x, -h * .65, 3, h * .65));
-            if (Math.Abs(x) < 7)
-                dc.DrawRectangle(
-                    Brushes.LightGoldenrodYellow,
-                    null,
-                    new Rect(x, -h * .35, 3, h * .35)
+            var brush = new RadialGradientBrush();
+            brush.GradientStops.Add(new GradientStop(Ink(0xff941f, alpha * heat), 0));
+            brush.GradientStops.Add(new GradientStop(Ink(0xff400a, alpha * heat * .38), .5));
+            brush.GradientStops.Add(new GradientStop(Ink(0xff3b0a, 0), 1));
+            dc.DrawEllipse(brush, null, new Point(0, -y), radius, radius * squash);
+        }
+        foreach (var pet in Pets.Where(p => p.Enabled))
+        {
+            int x = (int)((pet.Feet.X - FireCenter.X) / Scale);
+            int y = (int)((FireCenter.Y - pet.Feet.Y) / Scale);
+            Box(x - 12, y - 1, 24, 3, 0x1c1024, .25);
+            Box(x - 9, y - 2, 18, 1, 0x1c1024, .16);
+        }
+        Box(-15, -3, 30, 5, 0x211329, .34);
+        Box(-11, -4, 22, 1, 0x211329, .22);
+        Glow(9, 55, .17, .46);
+        Glow(0, 46, .35, .42);
+        Glow(10, 32, .38);
+        void Stone(int x, int y, int width)
+        {
+            Box(x, y, width, 3, 0x27192c);
+            Box(x + 1, y + 3, width - 2, 1, 0x27192c);
+            Box(x + 1, y + 1, width - 2, 2, 0x685060);
+            Box(x + 1, y + 2, width - 3, 1, 0xab7462);
+            Box(x + 2, y + 3, width - 4, 1, 0xf29553);
+        }
+        static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
+        foreach (int x in new[] { -12, -6, 0, 6 })
+            Stone(x, 3, 6);
+        for (int x = -10; x <= 10; x++)
+        {
+            int y = 2 + Round(x * .19);
+            Box(x, y - 2, 1, 6, 0x361727);
+            Box(x, y, 1, 3, 0x934328);
+            Box(x, y + 2, 1, 1, 0xff8940);
+            Box(x, 2 - y, 1, 5, 0x381623);
+            Box(x, 3 - y, 1, 3, 0x713120);
+            Box(x, 5 - y, 1, 1, 0xce5a25);
+        }
+        void Tongue(int x, int height, double width, double phase, int ink)
+        {
+            for (int row = 0; row < height; row++)
+            {
+                double u = (double)row / height;
+                double drift =
+                    (1.8 * Math.Sin(phase + u * 5 - t * .84) + 1.2 * Math.Sin(phase + t * .43)) * u;
+                int radius = Round(
+                    width * Math.Pow(1 - u, .83) * (.8 + .2 * Math.Sin(u * 7 + phase + t))
                 );
+                Box(x + Round(drift) - radius, 3 + row, 2 * radius + 1, 1, ink);
+            }
+        }
+        int height = (int)(17 * heat + 2 * Math.Sin(t * .88));
+        Tongue(-5, 10 + (int)(3 * Math.Sin(t)), 4, 0, 0xe53d20);
+        Tongue(5, 12 + (int)(3 * Math.Cos(t * .65)), 4, 1, 0xf24718);
+        Tongue(0, height + 2, 7, 1.7, 0xff5716);
+        Tongue(-4, 10 + (int)(2 * Math.Sin(t)), 3, .3, 0xff9e16);
+        Tongue(4, 9 + (int)(2 * Math.Cos(t)), 3, 1, 0xffac24);
+        Tongue(0, height, 6, 1.7, 0xffa419);
+        Tongue(-1, (int)(10 * heat), 5, 1.2, 0xffec55);
+        Tongue(2, 6 + (int)(2 * Math.Sin(t)), 3, .4, 0xffec55);
+        Tongue(0, (int)(6 * heat), 3, 2, 0xfffed1);
+        foreach (
+            var (x, y, width) in new[]
+            {
+                (-16, 0, 6),
+                (-12, -3, 7),
+                (-6, -5, 6),
+                (0, -5, 7),
+                (7, -3, 6),
+                (11, 0, 5),
+            }
+        )
+            Stone(x, y, width);
+        for (int i = 0; i < 5; i++)
+        {
+            double duration = 19 + i * 7 % 17;
+            double progress = (t + i * 7) % duration / duration;
+            double y = 10 + progress * (19 + i * 13 % 17);
+            double x =
+                5 * Math.Sin(i * 13) + Math.Sin(t * .32 + i) * 3 + progress * (i % 2 == 0 ? 8 : -8);
+            Box(
+                (int)x,
+                (int)y,
+                1,
+                i % 3 == 0 ? 2 : 1,
+                i % 2 == 0 ? 0xffde63 : 0xff8430,
+                Math.Sin(Math.PI * progress) * .95
+            );
         }
         dc.Pop();
         dc.Pop();
@@ -613,6 +757,7 @@ internal sealed class Party : IDisposable
             {
                 foreach (var other in Pets)
                     other.Enabled = other == p;
+                Audio.StopOneShots();
                 Audio.Play("select");
                 if (Rest)
                     Seat();
@@ -636,10 +781,16 @@ internal sealed class Party : IDisposable
                     return;
                 }
                 p.Enabled = check.IsChecked == true;
+                if (!p.Enabled)
+                {
+                    p.Action = -1;
+                    Audio.StopOneShots();
+                }
                 Audio.Play("select");
                 if (Rest)
                     Seat();
                 PositionBodies();
+                stage.InvalidateVisual();
                 Save();
             };
             col.Children.Add(check);

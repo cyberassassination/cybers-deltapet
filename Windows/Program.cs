@@ -136,8 +136,23 @@ internal sealed class Audio : IDisposable
     readonly Assets assets;
     readonly List<MediaPlayer> playing = new();
     MediaPlayer? fire;
-    internal bool Muted,
-        FireMuted;
+    readonly HashSet<MediaPlayer> pausedPlayers = new();
+    bool muted;
+    internal bool Muted
+    {
+        get => muted;
+        set
+        {
+            muted = value;
+            if (value)
+            {
+                StopOneShots();
+                Fire(false);
+            }
+        }
+    }
+    internal bool FireMuted;
+    internal int ActiveOneShots => playing.Count;
 
     internal Audio(Assets assets)
     {
@@ -155,6 +170,7 @@ internal sealed class Audio : IDisposable
         {
             p.Close();
             playing.Remove(p);
+            pausedPlayers.Remove(p);
         };
         playing.Add(p);
         p.Play();
@@ -186,18 +202,36 @@ internal sealed class Audio : IDisposable
 
     internal void Pause(bool paused)
     {
-        foreach (var p in playing)
-            if (paused)
-                p.Pause();
-            else
-                p.Play();
+        if (paused)
+        {
+            foreach (var player in playing)
+            {
+                player.Pause();
+                pausedPlayers.Add(player);
+            }
+        }
+        else
+        {
+            if (!Muted)
+                foreach (var player in pausedPlayers)
+                    if (playing.Contains(player))
+                        player.Play();
+            pausedPlayers.Clear();
+        }
+    }
+
+    internal void StopOneShots()
+    {
+        foreach (var player in playing.ToArray())
+            player.Close();
+        playing.Clear();
+        pausedPlayers.Clear();
     }
 
     public void Dispose()
     {
-        foreach (var p in playing)
-            p.Close();
-        fire?.Close();
+        StopOneShots();
+        Fire(false);
     }
 }
 
@@ -215,6 +249,7 @@ internal sealed class Pet
     internal int Side = 1;
     internal Window Body = null!;
     internal bool Enabled = true;
+    internal bool Held;
 
     internal Pet(string id, Point p)
     {
