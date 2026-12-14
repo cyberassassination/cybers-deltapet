@@ -1,0 +1,39 @@
+*{box-sizing:border-box}
+html{background:#090626;color:#fff;color-scheme:dark}
+html:lang(en) [lang=ko],html:lang(ko) [lang=en]{display:none}
+body{margin:0;position:relative;isolation:isolate;min-height:max(650px,100svh);text-align:center;font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+#landscape{position:absolute;inset:0;z-index:-2;width:100%;height:100%;image-rendering:pixelated}
+main{position:absolute;top:30%;left:0;width:100%;transform:translateY(-50%);text-shadow:0 2px #100829}
+.crest{display:block;margin:0 auto;width:clamp(60px,9svh,94px);image-rendering:pixelated}
+h1{width:min(82vw,76svh,760px);margin:0 auto;filter:drop-shadow(0 4px #8054c8) drop-shadow(0 5px #0c0427)}
+h1 img{display:block;width:100%}
+p{margin:0}
+.intro{margin:clamp(22px,3.2svh,34px) auto clamp(29px,4.3svh,50px);font-size:clamp(15px,1.45vw,21px);letter-spacing:.015em;color:#eeeaff}
+.buttons{display:flex;justify-content:center;gap:20px}
+a{color:inherit;text-decoration:none}
+.buttons a{display:flex;flex-direction:column;align-items:center;justify-content:center;width:258px;height:86px;background:#09071cf5;border:3px solid;box-shadow:0 5px #090521;position:relative}
+strong{display:flex;align-items:center;gap:12px;font-size:18px}
+strong svg{fill:currentColor;width:22px;height:22px}
+small{display:block;color:#c4bce4;font-size:12px;margin-top:8px}
+.buttons a:is(:hover,:focus-visible){color:#ffe76d;outline:none;background:#171035;transform:translateY(-2px)}
+.buttons a:active{transform:translateY(3px);box-shadow:none}
+.party{pointer-events:none;image-rendering:pixelated;position:absolute;left:50%;top:84%;width:min(94vw,52svh,550px);transform:translate(-50%,-78%)}
+footer{position:absolute;bottom:max(16px,3svh,env(safe-area-inset-bottom));width:100%;color:#c7c2e6;text-shadow:1px 1px 2px #090626;font-size:14px}
+footer div span{color:#b996ff;font-size:12px;margin:0 14px}
+footer a:is(:hover,:focus-visible){text-decoration:underline;color:#fff}
+footer p{font:12px/1.45 system-ui,sans-serif;color:#b0abc7;margin:7px auto 0;width:92%;text-wrap:balance}
+html:lang(ko) body{font-family:system-ui,sans-serif;word-break:keep-all}
+@media(max-width:600px){
+ main{top:31%}
+ h1{width:90vw}
+ .crest{width:68px}
+ .intro{font-size:clamp(12px,3.75vw,16px);margin:21px 0 28px}
+ .buttons{flex-direction:column;align-items:center;gap:13px}
+ .buttons a{height:70px;width:min(77vw,268px);border-width:2px}
+ strong{font-size:16px}
+ strong svg{width:19px;height:19px}
+ small{font-size:11px;margin-top:5px}
+ .party{width:min(95vw,46svh)}
+ footer{bottom:max(13px,2svh,env(safe-area-inset-bottom));font-size:13px}
+ footer p{font-size:11px}
+}
