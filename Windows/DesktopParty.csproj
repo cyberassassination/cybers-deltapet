@@ -7,9 +7,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>DesktopParty</AssemblyName>
-    <Product>Desktop Party</Product>
-    <Version>1.2.0</Version>
+    <AssemblyName>DeltaPet</AssemblyName>
+    <Product>DeltaPet</Product>
+    <Version>1.3.0</Version>
     <ApplicationIcon>Party.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

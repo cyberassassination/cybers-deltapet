@@ -10,7 +10,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
-namespace DesktopParty;
+namespace DeltaPet;
 
 internal sealed class Party : IDisposable
 {
@@ -33,6 +33,8 @@ internal sealed class Party : IDisposable
     internal double Scale = 2;
     int clock;
     Rect[] screens = Native.Screens();
+
+    // Keep the established settings location so upgrades preserve user preferences.
     readonly string preferences = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "DesktopParty",
@@ -63,7 +65,7 @@ internal sealed class Party : IDisposable
             Icon =
                 System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)
                 ?? System.Drawing.SystemIcons.Application,
-            Text = "Desktop Party",
+            Text = "DeltaPet",
             Visible = true,
         };
         var menu = new Forms.ContextMenuStrip();
@@ -433,18 +435,15 @@ internal sealed class Party : IDisposable
         if (Rest)
         {
             key = p.Id + "_sit";
-            double time = clock / 30.0;
-            f = (int)(time * 2) % 3;
+            f = 0;
             flip = p.Feet.X > FireCenter.X;
-            if (p.Id == "ralsei")
-                f =
-                    time % 16 is >= 4.6 and < 6.2 ? 1
-                    : time % 16 is >= 9.5 and < 10.1 ? 2
-                    : time % 16 is >= 10.1 and < 11.7 ? 3
-                    : 0;
-            else if ((time + (p.Id == "kris" ? 3 : 7)) % (p.Id == "kris" ? 15.4 : 12.8) < 1)
+            if (p.Id == "susie")
             {
-                key = p.Id + "_glance";
+                double time = clock / 30.0;
+                var phase = (time + 1.64) % 4.35;
+                f = phase < .83 ? 0 : phase < 1.48 ? 1 : phase < 2.41 ? 2 : phase < 3.16 ? 1 : 0;
+                if ((time + 7) % 12.8 < 1.14)
+                    key = "susie_glance";
             }
         }
         else if (t >= 0)

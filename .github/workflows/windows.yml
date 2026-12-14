@@ -1,9 +1,9 @@
-name: Windows installer
+name: DeltaPet Windows installer
 on:
   workflow_dispatch:
     inputs:
       mac_asset:
-        description: Asset ID of a staged Desktop Party app ZIP
+        description: Asset ID of a staged DeltaPet app ZIP
         required: true
         type: string
       sha256:
@@ -37,7 +37,7 @@ jobs:
           gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -H "Accept: application/octet-stream" > app.zip
           if ((Get-FileHash app.zip).Hash -ne $env:SHA256) { throw 'Invalid ZIP hash' }
           Expand-Archive app.zip build/staging
-          Move-Item 'build/staging/Desktop Party.app/Contents/Resources' Resources
+          Move-Item 'build/staging/DeltaPet.app/Contents/Resources' Resources
           python packaging/resources.py build/win/Resources
           if ($LASTEXITCODE) { throw 'Resource verification failed' }
       - name: Build installer
@@ -48,36 +48,52 @@ jobs:
       - name: Install, check desktop shortcut, render actions and uninstall
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = "$env:LOCALAPPDATA\Programs\Desktop Party"
-          $exe = Join-Path $root 'DesktopParty.exe'
-          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Desktop Party.lnk'
+          $root = "$env:LOCALAPPDATA\Programs\DeltaPet"
+          $exe = Join-Path $root 'DeltaPet.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'DeltaPet.lnk'
           function Invoke-Verified($file, $options) {
             $p = Start-Process -FilePath $file -ArgumentList $options -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "$file failed with exit code $($p.ExitCode)" }
           }
-          Invoke-Verified 'build\Desktop-Party-Windows.exe' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log'
+          Invoke-Verified 'build\DeltaPet-Windows.exe' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log'
           if (!(Test-Path $shortcut) -or !(Test-Path $exe)) { throw 'Missing shortcut or executable' }
           $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
           if ($link.TargetPath -ne $exe) { throw 'Wrong shortcut target' }
+          # Reinstall with stale legacy binaries/shortcuts to verify upgrade cleanup.
+          Copy-Item $exe "$root\DesktopParty.exe"
+          $legacyDesktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Desktop Party.lnk'
+          $legacyPrograms = Join-Path ([Environment]::GetFolderPath('Programs')) 'Desktop Party.lnk'
+          foreach ($legacy in @($legacyDesktop, $legacyPrograms)) {
+            $oldLink = (New-Object -ComObject WScript.Shell).CreateShortcut($legacy)
+            $oldLink.TargetPath = "$root\DesktopParty.exe"
+            $oldLink.Save()
+          }
+          $prefs = "$env:LOCALAPPDATA\DesktopParty\preferences.json"
+          New-Item -ItemType Directory (Split-Path $prefs) -Force | Out-Null
+          '{"Scale":2,"Paused":false,"Muted":true,"FireMuted":true,"Pets":[]}' | Set-Content $prefs
+          $prefsHash = (Get-FileHash $prefs).Hash
+          Invoke-Verified 'build\DeltaPet-Windows.exe' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=upgrade.log'
+          if ((Test-Path "$root\DesktopParty.exe") -or (Test-Path $legacyDesktop) -or (Test-Path $legacyPrograms)) { throw 'Legacy upgrade cleanup failed' }
+          if ((Get-FileHash $prefs).Hash -ne $prefsHash) { throw 'Upgrade altered preferences' }
           $out = (New-Item -ItemType Directory build\checks).FullName
           Invoke-Verified $exe ('--self-test --output "' + $out + '"')
           Get-Content "$out\result.json" -ErrorAction Stop
           $instance = Start-Process $shortcut -PassThru
           Start-Sleep -Seconds 3
-          if (@(Get-Process DesktopParty).Count -ne 1) { throw 'Shortcut launch failed' }
+          if (@(Get-Process DeltaPet).Count -ne 1) { throw 'Shortcut launch failed' }
           Start-Process $shortcut
           Start-Sleep -Seconds 3
-          if (@(Get-Process DesktopParty).Count -ne 1) { throw 'Duplicate launch' }
-          Stop-Process -Name DesktopParty
+          if (@(Get-Process DeltaPet).Count -ne 1) { throw 'Duplicate launch' }
+          Stop-Process -Name DeltaPet
           Invoke-Verified "$root\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $shortcut) -or (Test-Path $exe)) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-checks
+          name: deltapet-windows-checks
           path: build/checks/
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: build/Desktop-Party-Windows.exe
+          name: deltapet-windows-installer
+          path: build/DeltaPet-Windows.exe
           if-no-files-found: error

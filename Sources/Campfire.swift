@@ -14,7 +14,7 @@ final class Campfire: Canvas {
     init(pets: [Companion]) {
         previous = Dictionary(uniqueKeysWithValues:pets.map { ($0.hero,$0.feet) })
         super.init(frame:.zero)
-        panel.title = "모닥불"
+        panel.title = "Campfire"
         panel.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1)
         panel.contentView = self
     }
@@ -64,21 +64,16 @@ final class Campfire: Canvas {
     }
 
     func seatedPose(_ h: Hero) -> (String,Int,Bool) {
-        let time = CGFloat(tick)/30
-        let phase = (time + (h == .kris ? 0.34:1.64)).truncatingRemainder(dividingBy:4.35)
-        let hair = phase < 0.83 ? 0 : phase < 1.48 ? 1 : phase < 2.41 ? 2 : phase < 3.16 ? 1 : 0
         let flip = (seats[h]?.x ?? 0) > 0
         switch h {
-        case .kris:
-            let glance = (time+3).truncatingRemainder(dividingBy:15.4) < 0.94
-            return (glance ? "kris_glance":"kris_sit",hair,flip)
+        case .kris: return ("kris_sit",0,flip)
+        case .ralsei: return ("ralsei_sit",0,flip)
         case .susie:
+            let time = CGFloat(tick)/30
+            let phase = (time+1.64).truncatingRemainder(dividingBy:4.35)
+            let hair = phase < 0.83 ? 0 : phase < 1.48 ? 1 : phase < 2.41 ? 2 : phase < 3.16 ? 1 : 0
             let glance = (time+7).truncatingRemainder(dividingBy:12.8) < 1.14
             return (glance ? "susie_glance":"susie_sit",hair,flip)
-        case .ralsei:
-            let t = time.truncatingRemainder(dividingBy:16)
-            let index = (4.6..<6.2).contains(t) ? 1 : (9.5..<10.1).contains(t) ? 2 : (10.1..<11.7).contains(t) ? 3 : 0
-            return ("ralsei_sit",index,flip)
         }
     }
 

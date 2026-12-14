@@ -2,11 +2,20 @@ import AppKit
 
 func runTests() throws {
     let art = try Library(folder: URL(fileURLWithPath:"Resources"))
-    let suite = "local.DesktopParty.Test.\(UUID().uuidString)"
+    let suite = "local.DeltaPet.Test.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName:suite)!
     defer { prefs.removePersistentDomain(forName:suite) }
     let party = Party(art:art,prefs:prefs)
     art.muted = true
+    let statusMenu = NSMenu()
+    party.menuNeedsUpdate(statusMenu)
+    precondition(statusMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
+        "Hide Party", "Kris", "Susie", "Ralsei", "Campfire", "Gather Everyone Here",
+        "Pause Walking", "Mute All Sounds", "Size  1×", "Size  2×", "Size  3×",
+        "Restart DeltaPet", "Quit DeltaPet"
+    ])
+    precondition(party.pets.map { $0.panel.title } == ["Kris", "Susie", "Ralsei"])
+    print("PASS English DeltaPet status menu and character window titles")
     var sounds = [String]()
     art.played = { sounds.append($0) }
     let k = party.pets[0], s = party.pets[1], r = party.pets[2]

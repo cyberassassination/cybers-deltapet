@@ -21,7 +21,7 @@ extension Point {
 enum Hero: Int, CaseIterable {
     case kris, susie, ralsei
     var key: String { ["kris","susie","ralsei"][rawValue] }
-    var title: String { ["크리스","수지","랄세이"][rawValue] }
+    var title: String { key.capitalized }
     var height: CGFloat { [38,43,41][rawValue] }
     var color: NSColor {
         let rgb = [0x00a2e8, 0xea79c8, 0xb5e61d][rawValue]

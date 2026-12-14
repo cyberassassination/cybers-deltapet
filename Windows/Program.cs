@@ -14,7 +14,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
-namespace DesktopParty;
+namespace DeltaPet;
 
 internal static class Program
 {

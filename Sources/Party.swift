@@ -21,9 +21,6 @@ final class Party: NSObject, NSMenuDelegate, NSApplicationDelegate {
     var pausedAudio: [AVAudioPlayer] = []
     var anchor = Point.zero
     private(set) var restarting = false
-    private let korean = Locale.preferredLanguages.first?.split(separator:"-").first == "ko"
-
-    private func text(_ ko: String, _ en: String) -> String { korean ? ko : en }
 
     init(art: Library, prefs: UserDefaults = .standard) {
         self.art = art
@@ -289,7 +286,8 @@ final class Party: NSObject, NSMenuDelegate, NSApplicationDelegate {
         } else {
             item.button?.image = NSImage(cgImage:art.frame("soul").image,size:NSSize(width:16,height:16))
         }
-        item.button?.toolTip = "Desktop Party"
+        item.button?.toolTip = "DeltaPet"
+        item.button?.setAccessibilityLabel("DeltaPet")
         let m = NSMenu()
         m.delegate = self
         item.menu = m
@@ -304,22 +302,22 @@ final class Party: NSObject, NSMenuDelegate, NSApplicationDelegate {
             item.state = checked ? .on : .off
             item.target = self
         }
-        add(hidden ? text("다시 표시","Show Party") : text("잠시 숨기기","Hide Party"),11)
+        add(hidden ? "Show Party" : "Hide Party",11)
         m.addItem(.separator())
-        for h in Hero.allCases { add(text(h.title,h.key.capitalized),h.rawValue,active.contains(h)) }
+        for h in Hero.allCases { add(h.title,h.rawValue,active.contains(h)) }
         m.addItem(.separator())
-        add("",14,camp != nil)
-        let label = text("모닥불","Campfire")
+        let label = "Campfire"
+        add(label,14,camp != nil)
         m.items.last?.image = NSImage(systemSymbolName:"flame.fill",accessibilityDescription:label)
         m.items.last?.toolTip = label
-        add(text("모두 여기로 부르기","Gather Everyone Here"),10)
-        add(text("산책 멈추기","Pause Walking"),12,still)
-        add(text("전체 음소거","Mute All Sounds"),13,art.muted)
+        add("Gather Everyone Here",10)
+        add("Pause Walking",12,still)
+        add("Mute All Sounds",13,art.muted)
         m.addItem(.separator())
-        for i in 1...3 { add(text("크기","Size") + "  \(i)×",20+i,scale == CGFloat(i)) }
+        for i in 1...3 { add("Size  \(i)×",20+i,scale == CGFloat(i)) }
         m.addItem(.separator())
-        add(text("Desktop Party 재시작","Restart Desktop Party"),98)
-        add(text("Desktop Party 종료","Quit Desktop Party"),99)
+        add("Restart DeltaPet",98)
+        add("Quit DeltaPet",99)
     }
     @objc func command(_ sender: NSMenuItem) {
         guard !restarting else { return }
@@ -384,8 +382,10 @@ final class Party: NSObject, NSMenuDelegate, NSApplicationDelegate {
                 } else {
                     self.restarting = false
                     let alert = NSAlert()
-                    alert.messageText = self.text("Desktop Party를 재시작할 수 없습니다.","Couldn’t restart Desktop Party.")
-                    alert.informativeText = error?.localizedDescription ?? self.text("현재 앱을 계속 사용합니다.","The current app will keep running.")
+                    alert.messageText = "Couldn’t restart DeltaPet."
+                    alert.informativeText = "The current app will keep running. To restart manually, quit DeltaPet and open it again."
+                    if let error { alert.informativeText += " (Error \((error as NSError).code))" }
+                    alert.addButton(withTitle:"OK")
                     alert.runModal()
                 }
             }

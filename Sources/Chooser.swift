@@ -43,7 +43,7 @@ final class Chooser: Canvas, NSViewToolTipOwner {
         removeAllToolTips()
         guard window != nil else { return }
         setAccessibilityRole(.group)
-        setAccessibilityLabel("파티 선택")
+        setAccessibilityLabel("Choose party members")
         for target in targets { addToolTip(target.rect, owner: self, userData: nil) }
         addToolTip(Self.restRect, owner: self, userData: nil)
         addToolTip(Self.soundRect, owner: self, userData: nil)
@@ -51,13 +51,13 @@ final class Chooser: Canvas, NSViewToolTipOwner {
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
               point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        if Self.restRect.contains(point) { return resting ? "다시 걸어 다니기" : "모닥불 옆에 모여 쉬기" }
-        if Self.soundRect.contains(point) { return fireSoundOn ? "모닥불 소리 끄기" : "모닥불 소리 켜기" }
+        if Self.restRect.contains(point) { return resting ? "Leave the campfire" : "Rest by the campfire" }
+        if Self.soundRect.contains(point) { return fireSoundOn ? "Mute the campfire" : "Unmute the campfire" }
         guard let t = target(at: point) else { return "" }
         let name = t.hero.title
-        if !t.checkbox { return "\(name)만 표시" }
-        if !selected.contains(t.hero) { return "\(name) 함께 표시" }
-        return selected.count > 1 ? "\(name) 숨기기" : "한 명 이상 선택하세요"
+        if !t.checkbox { return "Show only \(name)" }
+        if !selected.contains(t.hero) { return "Add \(name) to the party" }
+        return selected.count > 1 ? "Hide \(name)" : "Keep at least one party member"
     }
 
     override func resetCursorRects() {
