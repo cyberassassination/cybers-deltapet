@@ -110,6 +110,18 @@ internal sealed class Party : IDisposable
         PositionBodies();
     }
 
+    internal void BeginDrag(Pet pet)
+    {
+        if (Rest)
+            return;
+        if (pet.Action >= 0)
+            Audio.StopOneShots();
+        pet.Action = -1;
+        pet.Direction = "down";
+        pet.WalkLeft = 0;
+        pet.Wait = 90;
+    }
+
     void CreateBody(Pet pet)
     {
         var w = Native.Window(60, 90);
@@ -129,7 +141,6 @@ internal sealed class Party : IDisposable
             moving = false;
             pressed = true;
             pet.Held = true;
-            Audio.StopOneShots();
             down = DateTime.UtcNow;
             w.CaptureMouse();
             e.Handled = true;
@@ -139,8 +150,11 @@ internal sealed class Party : IDisposable
             if (!pressed)
                 return;
             var delta = Native.Cursor() - start;
-            if (delta.Length > 4)
+            if (!moving && delta.Length >= 4)
+            {
+                BeginDrag(pet);
                 moving = true;
+            }
             if (moving)
             {
                 if (Rest)

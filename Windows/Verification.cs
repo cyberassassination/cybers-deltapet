@@ -103,8 +103,13 @@ internal static class Verification
                 party.Step();
             if (held.Action != 20 || held.Feet != heldPosition)
                 throw new Exception("Held character advanced charge or position");
+            held.WalkLeft = 12;
+            party.BeginDrag(held);
             held.Held = false;
-            held.Action = -1;
+            for (int i = 0; i < 30; i++)
+                party.Step();
+            if (held.Action != -1 || held.WalkLeft != 0 || party.Bolts.Count != 0)
+                throw new Exception("Dragged character resumed an interrupted action");
             party.ToggleRest();
             foreach (var screen in Native.Screens())
             foreach (
@@ -169,6 +174,7 @@ internal static class Verification
                             "near target arc",
                             "rest edge formations stay fixed through 180 ticks",
                             "held character charge and position frozen",
+                            "drag release cancels walking and charged spell",
                             "master mute and cancellation clear one-shot players",
                         },
                     },
