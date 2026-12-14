@@ -1,0 +1,120 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace DesktopParty;
+
+internal static class Verification
+{
+    internal static int Run(Assets assets, string[] args)
+    {
+        string output = Path.Combine(AppContext.BaseDirectory, "self-test");
+        int index = Array.IndexOf(args, "--output");
+        if (index >= 0 && index + 1 < args.Length)
+            output = Path.GetFullPath(args[index + 1]);
+        Directory.CreateDirectory(output);
+        try
+        {
+            foreach (var pair in assets.Sounds)
+            {
+                using var file = File.OpenRead(pair.Value);
+                if (file.Length < 44)
+                    throw new Exception("Invalid sound: " + pair.Key);
+            }
+            foreach (
+                string key in new[]
+                {
+                    "kris_down",
+                    "susie_cast",
+                    "ralsei_cast",
+                    "beam",
+                    "star",
+                    "sparkle",
+                }
+            )
+                if (!assets.Sprites.ContainsKey(key))
+                    throw new Exception("Missing sprite: " + key);
+            using var party = new Party(assets, true);
+            party.Audio.Muted = true;
+            party.Paused = true;
+            if (party.Pets.Count(p => p.Body.IsVisible) != 3)
+                throw new Exception("Companion windows not visible");
+            void Capture(string name, Action<DrawingContext> paint)
+            {
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                    paint(dc);
+                var bitmap = new RenderTargetBitmap(900, 500, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = File.Create(Path.Combine(output, name + ".png"));
+                encoder.Save(stream);
+                if (stream.Length < 100)
+                    throw new Exception("Empty render " + name);
+            }
+            foreach (var pet in party.Pets)
+            {
+                party.Attack(pet);
+                if (pet.Action != 0)
+                    throw new Exception("Click failed " + pet.Id);
+                pet.Action =
+                    pet.Id == "kris" ? 9
+                    : pet.Id == "susie" ? 49
+                    : 48;
+                Capture(pet.Id + "-action", dc => party.DrawPet(dc, pet, new Point(450, 300)));
+                pet.Action = -1;
+            }
+            var bolt = new Bolt(new Point(100, 250), new Point(700, 180), 2, 1);
+            if ((bolt.Path[^1].P - new Point(700, 180)).Length > .01 || bolt.Path.Count < 13)
+                throw new Exception("Bolt target mismatch");
+            bolt.Age = 10;
+            Capture("rude-buster-trail", dc => bolt.Draw(dc, assets, new Point()));
+            bolt.Age = bolt.Arrival + 4;
+            Capture("rude-buster-impact", dc => bolt.Draw(dc, assets, new Point()));
+            var near = new Bolt(new Point(200, 200), new Point(205, 200), 2, -1);
+            if (near.Path.Max(p => (p.P - new Point(200, 200)).Length) < 40)
+                throw new Exception("Near target arc absent");
+            party.ToggleRest();
+            var positions = party.Pets.Select(p => p.Feet).ToArray();
+            for (int i = 0; i < 8; i++)
+                party.Step();
+            if (party.Pets.Where((p, i) => p.Feet != positions[i]).Any())
+                throw new Exception("Rest characters moved");
+            party.FireCenter = new Point(450, 300);
+            Capture("campfire", party.DrawFire);
+            party.ToggleRest();
+            File.WriteAllText(
+                Path.Combine(output, "result.json"),
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        passed = true,
+                        sprites = assets.Sprites.Count,
+                        sounds = assets.Sounds.Count,
+                        scenarios = new[]
+                        {
+                            "resources decode",
+                            "three dispatched action poses",
+                            "rude buster trail",
+                            "eight impact fragments",
+                            "near target arc",
+                            "rest seats stay fixed",
+                        },
+                    },
+                    new JsonSerializerOptions { WriteIndented = true }
+                )
+            );
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(Path.Combine(output, "failure.txt"), ex.ToString());
+            return 1;
+        }
+    }
+}

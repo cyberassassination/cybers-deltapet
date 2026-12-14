@@ -1,0 +1,15 @@
+.DS_Store
+.omo/
+.omc/
+build/
+Resources/
+Windows/bin/
+Windows/obj/
+qa/*
+!qa/Tests.swift
+!qa/check-live.sh
+!qa/live/
+qa/live/*
+!qa/live/main.swift
+!qa/live/verify.py
+prepare.py

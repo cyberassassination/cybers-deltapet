@@ -1,0 +1,83 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      mac_asset:
+        description: Asset ID of a staged Desktop Party app ZIP
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the ZIP
+        required: true
+        type: string
+
+# Only maintainers can dispatch this job. Reading a draft asset requires push access.
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish self-contained x64 application
+        run: dotnet publish Windows/DesktopParty.csproj -c Release -r win-x64 --self-contained true -o build/win
+      - name: Verify the staged app and reuse its authorized resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.mac_asset }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          if ($env:ASSET -notmatch '^[0-9]+$') { throw 'Bad asset ID' }
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -H "Accept: application/octet-stream" > app.zip
+          if ((Get-FileHash app.zip).Hash -ne $env:SHA256) { throw 'Invalid ZIP hash' }
+          Expand-Archive app.zip build/staging
+          Move-Item 'build/staging/Desktop Party.app/Contents/Resources' Resources
+          python packaging/resources.py build/win/Resources
+          if ($LASTEXITCODE) { throw 'Resource verification failed' }
+      - name: Build installer
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp packaging\windows.iss
+      - name: Install, check desktop shortcut, render actions and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "$env:LOCALAPPDATA\Programs\Desktop Party"
+          $exe = Join-Path $root 'DesktopParty.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Desktop Party.lnk'
+          function Invoke-Verified($file, $options) {
+            $p = Start-Process -FilePath $file -ArgumentList $options -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file failed with exit code $($p.ExitCode)" }
+          }
+          Invoke-Verified 'build\Desktop-Party-Windows.exe' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log'
+          if (!(Test-Path $shortcut) -or !(Test-Path $exe)) { throw 'Missing shortcut or executable' }
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+          if ($link.TargetPath -ne $exe) { throw 'Wrong shortcut target' }
+          $out = (New-Item -ItemType Directory build\checks).FullName
+          Invoke-Verified $exe ('--self-test --output "' + $out + '"')
+          Get-Content "$out\result.json" -ErrorAction Stop
+          $instance = Start-Process $shortcut -PassThru
+          Start-Sleep -Seconds 3
+          if (@(Get-Process DesktopParty).Count -ne 1) { throw 'Shortcut launch failed' }
+          Start-Process $shortcut
+          Start-Sleep -Seconds 3
+          if (@(Get-Process DesktopParty).Count -ne 1) { throw 'Duplicate launch' }
+          Stop-Process -Name DesktopParty
+          Invoke-Verified "$root\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if ((Test-Path $shortcut) -or (Test-Path $exe)) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-checks
+          path: build/checks/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: build/Desktop-Party-Windows.exe
+          if-no-files-found: error

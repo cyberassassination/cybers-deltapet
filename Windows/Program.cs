@@ -1,0 +1,416 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+
+namespace DesktopParty;
+
+internal static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var assets = new Assets(Path.Combine(AppContext.BaseDirectory, "Resources"));
+            if (args.Contains("--self-test"))
+                return Verification.Run(assets, args);
+            using var signal = new EventWaitHandle(
+                false,
+                EventResetMode.AutoReset,
+                "Local\\DesktopParty.Show"
+            );
+            using var mutex = new Mutex(true, "Local\\DesktopParty.Instance", out bool first);
+            if (!first)
+            {
+                signal.Set();
+                return 0;
+            }
+            using var party = new Party(assets);
+            var listener = ThreadPool.RegisterWaitForSingleObject(
+                signal,
+                (_, _) => app.Dispatcher.BeginInvoke(() => party.Show()),
+                null,
+                -1,
+                false
+            );
+            app.Exit += (_, _) => listener.Unregister(null);
+            app.Run();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Directory.CreateDirectory(
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DesktopParty"
+                )
+            );
+            File.WriteAllText(
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DesktopParty",
+                    "error.log"
+                ),
+                ex.ToString()
+            );
+            return 1;
+        }
+    }
+}
+
+internal sealed class Assets
+{
+    internal record Frame(BitmapImage Image, double X, double Y);
+
+    internal readonly Dictionary<string, Frame[]> Sprites = new();
+    internal readonly Dictionary<string, string> Sounds = new();
+
+    public Assets(string root)
+    {
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "manifest.json")));
+        foreach (var pair in json.RootElement.GetProperty("sprites").EnumerateObject())
+            Sprites[pair.Name] = pair
+                .Value.EnumerateArray()
+                .Select(f =>
+                {
+                    var bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.UriSource = new Uri(
+                        Path.Combine(root, f.GetProperty("file").GetString()!)
+                    );
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                    return new Frame(
+                        bitmap,
+                        f.GetProperty("x").GetDouble(),
+                        f.GetProperty("y").GetDouble()
+                    );
+                })
+                .ToArray();
+        foreach (var pair in json.RootElement.GetProperty("sounds").EnumerateObject())
+            Sounds[pair.Name] = Path.Combine(root, pair.Value.GetString()!);
+    }
+
+    internal void Draw(
+        DrawingContext dc,
+        string key,
+        int frame,
+        Point feet,
+        double scale,
+        bool flip = false,
+        double alpha = 1,
+        double angle = 0,
+        double stretch = 1
+    )
+    {
+        var frames = Sprites[key];
+        var f = frames[Math.Abs(frame) % frames.Length];
+        dc.PushOpacity(Math.Clamp(alpha, 0, 1));
+        dc.PushTransform(new TranslateTransform(feet.X, feet.Y));
+        dc.PushTransform(new RotateTransform(angle * 180 / Math.PI));
+        dc.PushTransform(new ScaleTransform(flip ? -scale : scale, scale * stretch));
+        dc.DrawImage(f.Image, new Rect(-f.X, -f.Y, f.Image.PixelWidth, f.Image.PixelHeight));
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+    }
+}
+
+internal sealed class Audio : IDisposable
+{
+    readonly Assets assets;
+    readonly List<MediaPlayer> playing = new();
+    MediaPlayer? fire;
+    internal bool Muted,
+        FireMuted;
+
+    internal Audio(Assets assets)
+    {
+        this.assets = assets;
+    }
+
+    internal void Play(string name)
+    {
+        if (Muted)
+            return;
+        var p = new MediaPlayer();
+        p.Open(new Uri(assets.Sounds[name]));
+        p.Volume = .65;
+        p.MediaEnded += (_, _) =>
+        {
+            p.Close();
+            playing.Remove(p);
+        };
+        playing.Add(p);
+        p.Play();
+    }
+
+    internal void Fire(bool enabled)
+    {
+        if (!enabled || Muted || FireMuted)
+        {
+            fire?.Close();
+            fire = null;
+            return;
+        }
+        if (fire != null)
+            return;
+        fire = new MediaPlayer();
+        fire.Open(new Uri(assets.Sounds["fire"]));
+        fire.Volume = .45;
+        fire.MediaEnded += (_, _) =>
+        {
+            if (fire != null)
+            {
+                fire.Position = TimeSpan.Zero;
+                fire.Play();
+            }
+        };
+        fire.Play();
+    }
+
+    internal void Pause(bool paused)
+    {
+        foreach (var p in playing)
+            if (paused)
+                p.Pause();
+            else
+                p.Play();
+    }
+
+    public void Dispose()
+    {
+        foreach (var p in playing)
+            p.Close();
+        fire?.Close();
+    }
+}
+
+internal sealed class Pet
+{
+    internal readonly string Id;
+    internal Point Feet,
+        Home,
+        Before;
+    internal string Direction = "down";
+    internal int Tick,
+        Wait = 50,
+        Action = -1;
+    internal double WalkLeft;
+    internal int Side = 1;
+    internal Window Body = null!;
+    internal bool Enabled = true;
+
+    internal Pet(string id, Point p)
+    {
+        Id = id;
+        Feet = Home = p;
+    }
+}
+
+internal sealed class Bolt
+{
+    internal readonly List<(Point P, double Angle)> Path = new();
+    internal int Age;
+    internal readonly double Scale;
+    internal int Arrival => Path.Count - 1;
+    internal bool Finished => Age >= Arrival + 18;
+
+    internal Bolt(Point start, Point end, double scale, int side)
+    {
+        Scale = scale;
+        var delta = end - start;
+        double distance = delta.Length;
+        int ticks = Math.Clamp(
+            (int)((Math.Sqrt(576 + 6 * distance / scale) - 24) / 1.5 + .5),
+            12,
+            48
+        );
+        var p = start;
+        double angle = Math.Atan2(delta.Y, delta.X) + side * Math.PI / 9,
+            total = ticks * (24 + .75 * (ticks - 1));
+        for (int i = 0; i < ticks; i++)
+        {
+            double u = (double)i / ticks;
+            if (distance < 45 * scale)
+            {
+                var c = start + new Vector(side * 119 * scale, -54 * scale);
+                p = new Point(
+                    (1 - u) * (1 - u) * start.X + 2 * (1 - u) * u * c.X + u * u * end.X,
+                    (1 - u) * (1 - u) * start.Y + 2 * (1 - u) * u * c.Y + u * u * end.Y
+                );
+                var d = (c - start) * (2 * (1 - u)) + (end - c) * (2 * u);
+                angle = Math.Atan2(d.Y, d.X);
+            }
+            else
+            {
+                if (i > 0)
+                {
+                    double desired = Math.Atan2(end.Y - p.Y, end.X - p.X);
+                    angle += Math.Atan2(Math.Sin(desired - angle), Math.Cos(desired - angle)) / 4;
+                }
+            }
+            Path.Add((p, angle));
+            if (distance >= 45 * scale)
+                p +=
+                    new Vector(Math.Cos(angle), Math.Sin(angle))
+                    * ((24 + 1.5 * i) * distance / total);
+        }
+        if (distance >= 45 * scale)
+        {
+            var error = end - p;
+            for (int i = 0; i < Path.Count; i++)
+            {
+                double u = (double)i / ticks;
+                Path[i] = (Path[i].P + error * u * u, Path[i].Angle);
+            }
+        }
+        Path.Add((end, Path[^1].Angle));
+    }
+
+    internal void Draw(DrawingContext dc, Assets a, Point offset)
+    {
+        int hit = Math.Max(0, Age - Arrival);
+        for (int i = Math.Max(0, Age - 17); i <= Math.Min(Age, Arrival); i++)
+        {
+            int age = Age - i;
+            double alpha = Math.Min(1, .25 * (i + 1)) - .2 - .04 * age - .07 * hit,
+                height = (1.7 - .1 * age) * Math.Pow(.9, hit);
+            if (alpha > 0 && height > 0)
+                a.Draw(
+                    dc,
+                    "beam",
+                    4 + age / 2,
+                    Local(Path[i].P, offset),
+                    Scale,
+                    false,
+                    alpha,
+                    Path[i].Angle,
+                    height / 2
+                );
+        }
+        if (Age < Arrival)
+            a.Draw(
+                dc,
+                "beam",
+                Age,
+                Local(Path[Age].P, offset),
+                Scale,
+                false,
+                Math.Min(1, .25 * (Age + 1)),
+                Path[Age].Angle
+            );
+        else
+            foreach (double damping in new[] { .75, .8 })
+            {
+                double radius = 12.5 * Scale * (1 - Math.Pow(damping, hit)) / (1 - damping);
+                for (int i = 0; i < 4; i++)
+                {
+                    double angle = Math.PI / 4 + Math.PI / 2 * i;
+                    var p = Path[^1].P + new Vector(Math.Cos(angle), Math.Sin(angle)) * radius;
+                    dc.PushTransform(
+                        new TranslateTransform(Local(p, offset).X, Local(p, offset).Y)
+                    );
+                    dc.PushTransform(new RotateTransform(angle * 180 / Math.PI));
+                    dc.PushTransform(new ScaleTransform(Math.Pow(.8, hit), 1));
+                    a.Draw(dc, "beam", Arrival + hit / 2, new Point(), Scale, false, 1 - .04 * hit);
+                    dc.Pop();
+                    dc.Pop();
+                    dc.Pop();
+                }
+            }
+    }
+
+    internal static Point Local(Point p, Point offset) => new(p.X - offset.X, p.Y - offset.Y);
+}
+
+internal sealed class Stage : FrameworkElement
+{
+    internal Action<DrawingContext>? Paint;
+
+    internal Stage()
+    {
+        IsHitTestVisible = false;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        Paint?.Invoke(dc);
+    }
+}
+
+internal static class Native
+{
+    [DllImport("user32.dll")]
+    internal static extern bool GetCursorPos(out NativePoint p);
+
+    [DllImport("user32.dll")]
+    internal static extern int GetWindowLong(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll")]
+    internal static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDpiForSystem();
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativePoint
+    {
+        public int X,
+            Y;
+    }
+
+    internal static double Dpi => GetDpiForSystem() / 96.0;
+
+    internal static Point Cursor()
+    {
+        GetCursorPos(out var p);
+        return new Point(p.X / Dpi, p.Y / Dpi);
+    }
+
+    internal static void Style(Window w, bool passive)
+    {
+        var h = new WindowInteropHelper(w).Handle;
+        SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80 | 0x08000000 | (passive ? 0x20 : 0));
+    }
+
+    internal static Rect[] Screens() =>
+        Forms
+            .Screen.AllScreens.Select(s => new Rect(
+                s.WorkingArea.X / Dpi,
+                s.WorkingArea.Y / Dpi,
+                s.WorkingArea.Width / Dpi,
+                s.WorkingArea.Height / Dpi
+            ))
+            .ToArray();
+
+    internal static Window Window(double w, double h) =>
+        new()
+        {
+            Width = w,
+            Height = h,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            Topmost = true,
+            ShowInTaskbar = false,
+            ResizeMode = ResizeMode.NoResize,
+            ShowActivated = false,
+        };
+}
