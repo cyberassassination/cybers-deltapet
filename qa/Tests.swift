@@ -93,9 +93,16 @@ func runTests() throws {
     setup()
     click(s,right:true)
     precondition(party.chooser.isVisible && party.active.count==3)
-    RunLoop.main.run(until:Date(timeIntervalSinceNow:0.08))
-    let menuHit = NSWindow.windowNumber(at:party.chooser.frame.origin+Point(x:150,y:74+Chooser.footer),belowWindowWithWindowNumber:0)
-    precondition(menuHit == party.chooser.windowNumber)
+    // WindowServer can take longer to present the first chooser under Rosetta.
+    let deadline = ProcessInfo.processInfo.systemUptime + 1
+    let menuPoint = party.chooser.frame.origin + Point(x:150,y:74+Chooser.footer)
+    func chooserHasInput() -> Bool {
+        NSWindow.windowNumber(at:menuPoint,belowWindowWithWindowNumber:0) == party.chooser.windowNumber
+    }
+    while !chooserHasInput() && ProcessInfo.processInfo.systemUptime < deadline {
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.01))
+    }
+    precondition(chooserHasInput())
     print("WindowServer chooser hit confirmed")
     try snap("chooser",origin,700,230)
     send(party.chooser,.leftMouseDown,Point(x:150,y:74+Chooser.footer))

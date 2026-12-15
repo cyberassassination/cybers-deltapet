@@ -308,7 +308,9 @@ final class Party: NSObject, NSMenuDelegate, NSApplicationDelegate {
         m.addItem(.separator())
         let label = "Campfire"
         add(label,14,camp != nil)
-        m.items.last?.image = NSImage(systemSymbolName:"flame.fill",accessibilityDescription:label)
+        if #available(macOS 11.0, *) {
+            m.items.last?.image = NSImage(systemSymbolName:"flame.fill",accessibilityDescription:label)
+        }
         m.items.last?.toolTip = label
         add("Gather Everyone Here",10)
         add("Pause Walking",12,still)
