@@ -33,6 +33,7 @@ internal sealed class Party : IDisposable
     internal double Scale = 2;
     int clock;
     Rect[] screens = Native.Screens();
+    Rect[] platforms = Native.Platforms();
 
     // Keep the established settings location so upgrades preserve user preferences.
     readonly string preferences = Path.Combine(
@@ -121,6 +122,7 @@ internal sealed class Party : IDisposable
         pet.Action = -1;
         pet.Direction = "down";
         pet.WalkLeft = 0;
+        pet.FallSpeed = 0;
         pet.Wait = 90;
     }
 
@@ -208,7 +210,7 @@ internal sealed class Party : IDisposable
                 .First();
         return new Point(
             Math.Clamp(p.X, s.Left + 35 * Scale, s.Right - 35 * Scale),
-            Math.Clamp(p.Y, s.Top + 70 * Scale, s.Bottom - 8)
+            Math.Clamp(p.Y, s.Top + 70 * Scale, s.Bottom)
         );
     }
 
@@ -281,6 +283,7 @@ internal sealed class Party : IDisposable
             {
                 p.Feet = p.Home = Clamp(cursor + new Vector((i++ - 1) * 45 * Scale, 0));
                 p.Action = -1;
+                p.FallSpeed = 0;
             }
         }
         PositionBodies();
@@ -309,6 +312,8 @@ internal sealed class Party : IDisposable
     internal void Step()
     {
         clock++;
+        if (clock % 6 == 0)
+            platforms = Native.Platforms();
         if (clock % 90 == 0)
         {
             ResizeOverlay();
@@ -323,6 +328,8 @@ internal sealed class Party : IDisposable
         foreach (var p in Pets.Where(p => p.Enabled && !p.Held))
         {
             p.Tick++;
+            if (!Rest)
+                ApplyGravity(p, platforms, Scale);
             if (p.Action >= 0)
             {
                 p.Action++;
@@ -371,17 +378,17 @@ internal sealed class Party : IDisposable
                     continue;
                 if (p.WalkLeft <= 0)
                 {
-                    p.Direction = new[] { "left", "right", "up", "down" }[random.Next(4)];
+                    p.Direction = random.Next(2) == 0 ? "left" : "right";
                     p.WalkLeft = random.Next(36, 112) * Scale;
                 }
-                var d = p.Direction switch
-                {
-                    "left" => new Vector(-1, 0),
-                    "right" => new Vector(1, 0),
-                    "up" => new Vector(0, -1),
-                    _ => new Vector(0, 1),
-                };
+                var d = p.Direction == "left" ? new Vector(-1, 0) : new Vector(1, 0);
                 var next = Clamp(p.Feet + d * .83 * Scale);
+                double walkLanding = LandingY(p, p.Feet, next, platforms, Scale);
+                if (double.IsFinite(walkLanding))
+                {
+                    next.Y = walkLanding;
+                    p.FallSpeed = 0;
+                }
                 if (
                     Math.Abs(next.X - p.Home.X) > 200 * Scale
                     || Math.Abs(next.Y - p.Home.Y) > 85 * Scale
@@ -399,10 +406,7 @@ internal sealed class Party : IDisposable
                     p.WalkLeft -= .83 * Scale;
                 }
                 if (p.WalkLeft <= 0)
-                {
                     p.Wait = random.Next(42, 142);
-                    p.Direction = "down";
-                }
             }
         }
         foreach (var b in Bolts)
@@ -414,6 +418,65 @@ internal sealed class Party : IDisposable
         Bolts.RemoveAll(b => b.Finished);
         PositionBodies();
         stage.InvalidateVisual();
+    }
+
+    internal static void ApplyGravity(Pet pet, IReadOnlyList<Rect> platforms, double scale)
+    {
+        double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale;
+        bool overlaps(double left, double right) =>
+            pet.Feet.X + halfWidth > left && pet.Feet.X - halfWidth < right;
+
+        foreach (var platform in platforms)
+            if (
+                platform.Width > 0
+                && Math.Abs(pet.Feet.Y - platform.Top) < .5
+                && overlaps(platform.Left, platform.Right)
+            )
+            {
+                pet.FallSpeed = 0;
+                return;
+            }
+
+        double previousY = pet.Feet.Y;
+        pet.FallSpeed = Math.Min(pet.FallSpeed + .55 * scale, 16 * scale);
+        double nextY = previousY + pet.FallSpeed;
+        double landingY = LandingY(
+            pet,
+            pet.Feet,
+            new Point(pet.Feet.X, nextY),
+            platforms,
+            scale
+        );
+        if (double.IsFinite(landingY))
+        {
+            pet.Feet.Y = landingY;
+            pet.FallSpeed = 0;
+        }
+        else
+            pet.Feet.Y = nextY;
+    }
+
+    static double LandingY(
+        Pet pet,
+        Point from,
+        Point to,
+        IReadOnlyList<Rect> platforms,
+        double scale
+    )
+    {
+        double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale;
+        double landingY = double.PositiveInfinity;
+        foreach (var platform in platforms)
+            if (
+                platform.Width > 0
+                && to.X + halfWidth > platform.Left
+                && to.X - halfWidth < platform.Right
+                && from.Y <= platform.Top
+                && to.Y >= platform.Top
+                && platform.Top < landingY
+            )
+                landingY = platform.Top;
+        return landingY;
     }
 
     internal void Draw(DrawingContext dc)
@@ -524,7 +587,10 @@ internal sealed class Party : IDisposable
         Audio.StopOneShots();
         Bolts.Clear();
         foreach (var p in Pets)
+        {
             p.Action = -1;
+            p.FallSpeed = 0;
+        }
         if (Rest)
         {
             FireCenter = Clamp(Pets.First(p => p.Enabled).Feet + new Vector(0, 10 * Scale));

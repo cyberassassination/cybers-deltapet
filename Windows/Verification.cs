@@ -110,6 +110,30 @@ internal static class Verification
                 party.Step();
             if (held.Action != -1 || held.WalkLeft != 0 || party.Bolts.Count != 0)
                 throw new Exception("Dragged character resumed an interrupted action");
+            var gravityPet = party.Pets.First(p => p.Id == "kris");
+            gravityPet.Feet = new Point(160, 80);
+            gravityPet.FallSpeed = 0;
+            var ledges = new[]
+            {
+                new Rect(100, 150, 120, 80),
+                new Rect(0, 350, 500, 40),
+            };
+            for (int i = 0; i < 100; i++)
+                Party.ApplyGravity(gravityPet, ledges, party.Scale);
+            if (gravityPet.Feet.Y != 150 || gravityPet.FallSpeed != 0)
+                throw new Exception("Character did not land on a window");
+            gravityPet.Feet = new Point(300, 150);
+            gravityPet.FallSpeed = 0;
+            for (int i = 0; i < 100; i++)
+                Party.ApplyGravity(gravityPet, ledges, party.Scale);
+            if (gravityPet.Feet.Y != 350 || gravityPet.FallSpeed != 0)
+                throw new Exception("Character did not fall onto the taskbar");
+            party.Paused = false;
+            gravityPet.Wait = 0;
+            gravityPet.WalkLeft = 0;
+            party.Step();
+            if (gravityPet.Direction is not ("left" or "right"))
+                throw new Exception("Random walk selected a vertical direction");
             party.ToggleRest();
             foreach (var screen in Native.Screens())
             foreach (
@@ -175,6 +199,8 @@ internal static class Verification
                             "rest edge formations stay fixed through 180 ticks",
                             "held character charge and position frozen",
                             "drag release cancels walking and charged spell",
+                            "gravity lands on windows and the taskbar",
+                            "random walking only selects left and right",
                             "master mute and cancellation clear one-shot players",
                         },
                     },

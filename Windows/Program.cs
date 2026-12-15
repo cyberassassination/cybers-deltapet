@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
@@ -246,6 +247,7 @@ internal sealed class Pet
         Wait = 50,
         Action = -1;
     internal double WalkLeft;
+    internal double FallSpeed;
     internal int Side = 1;
     internal Window Body = null!;
     internal bool Enabled = true;
@@ -392,8 +394,28 @@ internal sealed class Stage : FrameworkElement
 
 internal static class Native
 {
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
     [DllImport("user32.dll")]
     internal static extern bool GetCursorPos(out NativePoint p);
+
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
 
     [DllImport("user32.dll")]
     internal static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -409,6 +431,15 @@ internal static class Native
     {
         public int X,
             Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect
+    {
+        public int Left,
+            Top,
+            Right,
+            Bottom;
     }
 
     internal static double Dpi => GetDpiForSystem() / 96.0;
@@ -434,6 +465,49 @@ internal static class Native
                 s.WorkingArea.Height / Dpi
             ))
             .ToArray();
+
+    internal static Rect[] Platforms()
+    {
+        var platforms = Screens()
+            .Select(s => new Rect(s.Left, s.Bottom, s.Width, 1))
+            .ToList();
+        EnumWindows(
+            (hwnd, _) =>
+            {
+                if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+                    return true;
+
+                var name = new StringBuilder(128);
+                GetClassName(hwnd, name, name.Capacity);
+                string className = name.ToString();
+                bool taskbar =
+                    className is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+                if (!taskbar)
+                {
+                    GetWindowThreadProcessId(hwnd, out uint processId);
+                    if (
+                        processId == Environment.ProcessId
+                        || className is "Progman" or "WorkerW" or "Windows.UI.Core.CoreWindow"
+                    )
+                        return true;
+                }
+
+                if (!GetWindowRect(hwnd, out var native))
+                    return true;
+                var rect = new Rect(
+                    native.Left / Dpi,
+                    native.Top / Dpi,
+                    (native.Right - native.Left) / Dpi,
+                    (native.Bottom - native.Top) / Dpi
+                );
+                if (taskbar || (rect.Width >= 64 && rect.Height >= 40))
+                    platforms.Add(rect);
+                return true;
+            },
+            IntPtr.Zero
+        );
+        return platforms.ToArray();
+    }
 
     internal static Window Window(double w, double h) =>
         new()
