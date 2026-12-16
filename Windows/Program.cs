@@ -74,7 +74,7 @@ internal static class Program
 
 internal sealed class Assets
 {
-    internal record Frame(BitmapImage Image, double X, double Y);
+    internal record Frame(BitmapSource Image, double X, double Y);
 
     internal readonly Dictionary<string, Frame[]> Sprites = new();
     internal readonly Dictionary<string, string> Sounds = new();
@@ -83,7 +83,7 @@ internal sealed class Assets
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "manifest.json")));
         foreach (var pair in json.RootElement.GetProperty("sprites").EnumerateObject())
-            Sprites[pair.Name] = pair
+            Sprites[NormalizeSpriteKey(pair.Name)] = pair
                 .Value.EnumerateArray()
                 .Select(f =>
                 {
@@ -104,7 +104,49 @@ internal sealed class Assets
                 .ToArray();
         foreach (var pair in json.RootElement.GetProperty("sounds").EnumerateObject())
             Sounds[pair.Name] = Path.Combine(root, pair.Value.GetString()!);
+        if (!Sprites.TryGetValue("missing", out var missing) || missing.Length == 0)
+        {
+            const int width = 30,
+                height = 43;
+            var bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
+            var pixels = new byte[width * height * 4];
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int i = (y * width + x) * 4;
+                bool light = (x / 5 + y / 5) % 2 == 0;
+                pixels[i] = light ? (byte)210 : (byte)90;
+                pixels[i + 1] = 0;
+                pixels[i + 2] = light ? (byte)255 : (byte)35;
+                pixels[i + 3] = 255;
+            }
+            bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+            bitmap.Freeze();
+            Sprites["missing"] = new[] { new Frame(bitmap, width / 2, height) };
+        }
     }
+
+    static string NormalizeSpriteKey(string key)
+    {
+        int separator = key.IndexOf('_');
+        if (separator <= 0)
+            return key;
+        string character = key[..separator];
+        if (character is not ("kris" or "susie" or "ralsei"))
+            return key;
+        string animation = key[(separator + 1)..] switch
+        {
+            "down" or "up" => "neutral",
+            "left" or "right" => "walk",
+            var name => name,
+        };
+        return character + "/" + animation;
+    }
+
+    internal Frame[] Frames(string key) =>
+        Sprites.TryGetValue(key, out var frames) && frames.Length > 0
+            ? frames
+            : Sprites["missing"];
 
     internal void Draw(
         DrawingContext dc,
@@ -118,7 +160,7 @@ internal sealed class Assets
         double stretch = 1
     )
     {
-        var frames = Sprites[key];
+        var frames = Frames(key);
         var f = frames[Math.Abs(frame) % frames.Length];
         dc.PushOpacity(Math.Clamp(alpha, 0, 1));
         dc.PushTransform(new TranslateTransform(feet.X, feet.Y));
@@ -137,8 +179,19 @@ internal sealed class Audio : IDisposable
     readonly Assets assets;
     readonly List<MediaPlayer> playing = new();
     MediaPlayer? fire;
-    readonly HashSet<MediaPlayer> pausedPlayers = new();
     bool muted;
+    double sfxVolume = .65;
+    internal double SfxVolume
+    {
+        get => sfxVolume;
+        set
+        {
+            sfxVolume = Math.Clamp(value, 0, 1);
+            foreach (var player in playing)
+                player.Volume = sfxVolume;
+        }
+    }
+
     internal bool Muted
     {
         get => muted;
@@ -166,15 +219,20 @@ internal sealed class Audio : IDisposable
             return;
         var p = new MediaPlayer();
         p.Open(new Uri(assets.Sounds[name]));
-        p.Volume = .65;
+        p.Volume = SfxVolume;
         p.MediaEnded += (_, _) =>
         {
             p.Close();
             playing.Remove(p);
-            pausedPlayers.Remove(p);
         };
         playing.Add(p);
         p.Play();
+    }
+
+    internal void PlayOptional(string name)
+    {
+        if (assets.Sounds.ContainsKey(name))
+            Play(name);
     }
 
     internal void Fire(bool enabled)
@@ -201,32 +259,11 @@ internal sealed class Audio : IDisposable
         fire.Play();
     }
 
-    internal void Pause(bool paused)
-    {
-        if (paused)
-        {
-            foreach (var player in playing)
-            {
-                player.Pause();
-                pausedPlayers.Add(player);
-            }
-        }
-        else
-        {
-            if (!Muted)
-                foreach (var player in pausedPlayers)
-                    if (playing.Contains(player))
-                        player.Play();
-            pausedPlayers.Clear();
-        }
-    }
-
     internal void StopOneShots()
     {
         foreach (var player in playing.ToArray())
             player.Close();
         playing.Clear();
-        pausedPlayers.Clear();
     }
 
     public void Dispose()
@@ -242,16 +279,22 @@ internal sealed class Pet
     internal Point Feet,
         Home,
         Before;
-    internal string Direction = "down";
     internal int Tick,
         Wait = 50,
         Action = -1;
     internal double WalkLeft;
-    internal double FallSpeed;
+    internal double FallSpeed,
+        AirSpeedX;
+    internal bool FacingRight;
     internal int Side = 1;
     internal Window Body = null!;
     internal bool Enabled = true;
-    internal bool Held;
+    internal bool Held,
+        Airborne,
+        FallSoundPlayed;
+    internal int AirTick;
+    internal Pet? CollisionPartner;
+    internal bool PassCollision;
 
     internal Pet(string id, Point p)
     {
@@ -408,6 +451,22 @@ internal static class Native
     [DllImport("user32.dll")]
     static extern bool IsIconic(IntPtr hwnd);
 
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(
+        IntPtr hwnd,
+        int attribute,
+        out int value,
+        int size
+    );
+
+    [DllImport("user32.dll")]
+    static extern bool GetLayeredWindowAttributes(
+        IntPtr hwnd,
+        out uint colorKey,
+        out byte alpha,
+        out uint flags
+    );
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
 
@@ -471,10 +530,11 @@ internal static class Native
         var platforms = Screens()
             .Select(s => new Rect(s.Left, s.Bottom, s.Width, 1))
             .ToList();
+        var visibleWindows = new List<Rect>();
         EnumWindows(
             (hwnd, _) =>
             {
-                if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+                if (IsInvisible(hwnd))
                     return true;
 
                 var name = new StringBuilder(128);
@@ -500,13 +560,63 @@ internal static class Native
                     (native.Right - native.Left) / Dpi,
                     (native.Bottom - native.Top) / Dpi
                 );
+                if (rect.Width <= 0 || rect.Height <= 0)
+                    return true;
+
                 if (taskbar || (rect.Width >= 64 && rect.Height >= 40))
-                    platforms.Add(rect);
+                    platforms.AddRange(ExposedPlatformSegments(rect, visibleWindows));
+                visibleWindows.Add(rect);
                 return true;
             },
             IntPtr.Zero
         );
         return platforms.ToArray();
+    }
+
+    static bool IsInvisible(IntPtr hwnd)
+    {
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            return true;
+        if (DwmGetWindowAttribute(hwnd, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+            return true;
+
+        const int layeredWindow = 0x00080000,
+            alphaFlag = 0x00000002;
+        if (
+            (GetWindowLong(hwnd, -20) & layeredWindow) != 0
+            && GetLayeredWindowAttributes(hwnd, out _, out byte alpha, out uint flags)
+            && (flags & alphaFlag) != 0
+            && alpha == 0
+        )
+            return true;
+        return false;
+    }
+
+    internal static Rect[] ExposedPlatformSegments(Rect platform, IReadOnlyList<Rect> windowsAbove)
+    {
+        var covered = windowsAbove
+            .Where(window => platform.Top >= window.Top && platform.Top < window.Bottom)
+            .Select(window => (
+                Left: Math.Max(platform.Left, window.Left),
+                Right: Math.Min(platform.Right, window.Right)
+            ))
+            .Where(segment => segment.Right > segment.Left)
+            .OrderBy(segment => segment.Left)
+            .ToArray();
+
+        var exposed = new List<Rect>();
+        double cursor = platform.Left;
+        foreach (var segment in covered)
+        {
+            if (segment.Left > cursor)
+                exposed.Add(new Rect(cursor, platform.Top, segment.Left - cursor, platform.Height));
+            cursor = Math.Max(cursor, segment.Right);
+            if (cursor >= platform.Right)
+                break;
+        }
+        if (cursor < platform.Right)
+            exposed.Add(new Rect(cursor, platform.Top, platform.Right - cursor, platform.Height));
+        return exposed.ToArray();
     }
 
     internal static Window Window(double w, double h) =>

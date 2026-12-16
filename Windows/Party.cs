@@ -21,6 +21,7 @@ internal sealed class Party : IDisposable
     internal readonly List<Bolt> Bolts = new();
     readonly Random random = new();
     readonly DispatcherTimer timer;
+    readonly DispatcherTimer gravityTimer;
     readonly Window overlay;
     readonly Stage stage;
     readonly Forms.NotifyIcon tray;
@@ -82,7 +83,7 @@ internal sealed class Party : IDisposable
             }
         );
         menu.Items.Add(
-            "Sound on / off",
+            "Sound effects and campfire on / off",
             null,
             (_, _) =>
             {
@@ -110,19 +111,24 @@ internal sealed class Party : IDisposable
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0 / 30) };
         timer.Tick += (_, _) => Step();
         timer.Start();
+        gravityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0 / 60) };
+        gravityTimer.Tick += (_, _) => GravityStep();
+        gravityTimer.Start();
         PositionBodies();
     }
 
     internal void BeginDrag(Pet pet)
     {
+        Audio.PlayOptional("snd_grab");
         if (Rest)
             return;
-        if (pet.Action >= 0)
-            Audio.StopOneShots();
         pet.Action = -1;
-        pet.Direction = "down";
         pet.WalkLeft = 0;
         pet.FallSpeed = 0;
+        pet.AirSpeedX = 0;
+        pet.Airborne = false;
+        pet.FallSoundPlayed = false;
+        pet.AirTick = 0;
         pet.Wait = 90;
     }
 
@@ -145,6 +151,7 @@ internal sealed class Party : IDisposable
             moving = false;
             pressed = true;
             pet.Held = true;
+            stage.InvalidateVisual();
             down = DateTime.UtcNow;
             w.CaptureMouse();
             e.Handled = true;
@@ -161,6 +168,8 @@ internal sealed class Party : IDisposable
             }
             if (moving)
             {
+                if (delta.X != 0)
+                    pet.FacingRight = delta.X > 0;
                 if (Rest)
                 {
                     var desired = FireCenter + (original + delta - pet.Feet);
@@ -180,7 +189,13 @@ internal sealed class Party : IDisposable
                 return;
             pressed = false;
             pet.Held = false;
+            if (moving)
+            {
+                pet.Airborne = true;
+                PlayFall(pet);
+            }
             w.ReleaseMouseCapture();
+            stage.InvalidateVisual();
             if (!moving && (DateTime.UtcNow - down).TotalSeconds < .33)
                 Attack(pet);
             Save();
@@ -188,8 +203,14 @@ internal sealed class Party : IDisposable
         };
         w.LostMouseCapture += (_, _) =>
         {
+            if (pressed && moving)
+            {
+                pet.Airborne = true;
+                PlayFall(pet);
+            }
             pressed = false;
             pet.Held = false;
+            stage.InvalidateVisual();
         };
         w.MouseRightButtonUp += (_, e) =>
         {
@@ -256,7 +277,6 @@ internal sealed class Party : IDisposable
         Hidden = !Hidden;
         if (Hidden)
         {
-            Audio.StopOneShots();
             CloseChooser();
             overlay.Hide();
             foreach (var p in Pets)
@@ -284,6 +304,8 @@ internal sealed class Party : IDisposable
                 p.Feet = p.Home = Clamp(cursor + new Vector((i++ - 1) * 45 * Scale, 0));
                 p.Action = -1;
                 p.FallSpeed = 0;
+                p.AirSpeedX = 0;
+                p.Airborne = true;
             }
         }
         PositionBodies();
@@ -299,15 +321,17 @@ internal sealed class Party : IDisposable
         }
         if (p.Action >= 0)
             return;
+        p.FacingRight = FacesRight(p.Feet, Native.Cursor());
         p.Action = 0;
         p.WalkLeft = 0;
-        p.Direction = "down";
         Audio.Play(
             p.Id == "susie" ? "charge"
             : p.Id == "ralsei" ? "voice"
             : "select"
         );
     }
+
+    internal static bool FacesRight(Point character, Point target) => target.X >= character.X;
 
     internal void Step()
     {
@@ -328,8 +352,8 @@ internal sealed class Party : IDisposable
         foreach (var p in Pets.Where(p => p.Enabled && !p.Held))
         {
             p.Tick++;
-            if (!Rest)
-                ApplyGravity(p, platforms, Scale);
+            if (p.FallSpeed != 0 || p.AirSpeedX != 0)
+                p.AirTick = p.AirTick == int.MaxValue ? 0 : p.AirTick + 1;
             if (p.Action >= 0)
             {
                 p.Action++;
@@ -372,41 +396,43 @@ internal sealed class Party : IDisposable
                         p.Action = -1;
                 }
             }
-            else if (!Rest && !Paused)
+            else if (!Rest && !Paused && !p.Airborne)
             {
                 if (p.Wait-- > 0)
                     continue;
                 if (p.WalkLeft <= 0)
                 {
-                    p.Direction = random.Next(2) == 0 ? "left" : "right";
+                    p.FacingRight = random.Next(2) != 0;
                     p.WalkLeft = random.Next(36, 112) * Scale;
                 }
-                var d = p.Direction == "left" ? new Vector(-1, 0) : new Vector(1, 0);
+                var d = p.FacingRight ? new Vector(1, 0) : new Vector(-1, 0);
                 var next = Clamp(p.Feet + d * .83 * Scale);
-                double walkLanding = LandingY(p, p.Feet, next, platforms, Scale);
-                if (double.IsFinite(walkLanding))
+                if (p.FallSpeed >= 0)
                 {
-                    next.Y = walkLanding;
-                    p.FallSpeed = 0;
+                    double walkLanding = LandingY(p, p.Feet, next, platforms, Scale);
+                    if (double.IsFinite(walkLanding))
+                    {
+                        next.Y = walkLanding;
+                        p.FallSpeed = 0;
+                    }
                 }
                 if (
                     Math.Abs(next.X - p.Home.X) > 200 * Scale
                     || Math.Abs(next.Y - p.Home.Y) > 85 * Scale
-                    || Pets.Any(other =>
-                        other != p
-                        && other.Enabled
-                        && Math.Abs(other.Feet.X - next.X) < 23 * Scale
-                        && Math.Abs(other.Feet.Y - next.Y) < 16 * Scale
-                    )
+                    || BlockedByPet(p, next, Pets, Scale, random)
                 )
                     p.WalkLeft = 0;
                 else
                 {
+                    if (!p.Airborne)
+                        StartEdgeJump(p, next, d.X, platforms, Scale);
                     p.Feet = next;
                     p.WalkLeft -= .83 * Scale;
                 }
                 if (p.WalkLeft <= 0)
+                {
                     p.Wait = random.Next(42, 142);
+                }
             }
         }
         foreach (var b in Bolts)
@@ -420,40 +446,176 @@ internal sealed class Party : IDisposable
         stage.InvalidateVisual();
     }
 
+    void GravityStep()
+    {
+        if (Hidden || chooser != null || Rest)
+            return;
+
+        bool moved = false;
+        foreach (var pet in Pets)
+        {
+            if (!pet.Enabled || pet.Held)
+                continue;
+            Point previousPosition = pet.Feet;
+            double previousFallSpeed = pet.FallSpeed;
+            ApplyGravity(pet, platforms, Scale);
+            if (previousFallSpeed < 0 && pet.FallSpeed > 0)
+                pet.AirTick = 0;
+            if (
+                (previousFallSpeed >= 0 && pet.FallSpeed > 0)
+                || (previousFallSpeed < 0 && pet.FallSpeed >= 0)
+            )
+                PlayFall(pet);
+            moved |= pet.Feet != previousPosition;
+        }
+        if (moved)
+        {
+            PositionBodies();
+            stage.InvalidateVisual();
+        }
+    }
+
+    void PlayFall(Pet pet)
+    {
+        if (pet.FallSoundPlayed)
+            return;
+        Audio.PlayOptional("snd_fall");
+        pet.FallSoundPlayed = true;
+    }
+
     internal static void ApplyGravity(Pet pet, IReadOnlyList<Rect> platforms, double scale)
     {
         double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale;
-        bool overlaps(double left, double right) =>
-            pet.Feet.X + halfWidth > left && pet.Feet.X - halfWidth < right;
-
         foreach (var platform in platforms)
             if (
                 platform.Width > 0
+                && pet.FallSpeed >= 0
+                && pet.AirSpeedX == 0
                 && Math.Abs(pet.Feet.Y - platform.Top) < .5
-                && overlaps(platform.Left, platform.Right)
+                && pet.Feet.X + halfWidth > platform.Left
+                && pet.Feet.X - halfWidth < platform.Right
             )
             {
                 pet.FallSpeed = 0;
+                pet.Airborne = false;
+                pet.FallSoundPlayed = false;
+                pet.AirTick = 0;
                 return;
             }
 
         double previousY = pet.Feet.Y;
-        pet.FallSpeed = Math.Min(pet.FallSpeed + .55 * scale, 16 * scale);
+        pet.Airborne = true;
+        pet.FallSpeed = Math.Min(pet.FallSpeed + .1375 * scale, 8 * scale);
         double nextY = previousY + pet.FallSpeed;
+        var next = new Point(pet.Feet.X + pet.AirSpeedX, nextY);
         double landingY = LandingY(
             pet,
             pet.Feet,
-            new Point(pet.Feet.X, nextY),
+            next,
             platforms,
             scale
         );
         if (double.IsFinite(landingY))
         {
-            pet.Feet.Y = landingY;
+            pet.Feet = new Point(next.X, landingY);
+            pet.Home.Y = landingY;
             pet.FallSpeed = 0;
+            pet.AirSpeedX = 0;
+            pet.Airborne = false;
+            pet.FallSoundPlayed = false;
+            pet.AirTick = 0;
         }
         else
-            pet.Feet.Y = nextY;
+            pet.Feet = next;
+    }
+
+    internal static bool BlockedByPet(
+        Pet pet,
+        Point next,
+        IReadOnlyList<Pet> pets,
+        double scale,
+        Random random
+    )
+    {
+        foreach (var other in pets)
+        {
+            if (other == pet || !other.Enabled)
+                continue;
+
+            double distanceX = Math.Abs(other.Feet.X - pet.Feet.X),
+                distanceY = Math.Abs(other.Feet.Y - pet.Feet.Y);
+            if (
+                pet.CollisionPartner == other
+                && (distanceX >= 40 * scale || distanceY >= 30 * scale)
+            )
+                ClearCollision(pet);
+
+            if (
+                Math.Abs(other.Feet.X - next.X) < 23 * scale
+                && Math.Abs(other.Feet.Y - next.Y) < 16 * scale
+                && Math.Abs(other.Feet.X - next.X) < distanceX
+                && !PassEachOther(pet, other, random)
+            )
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool PassEachOther(Pet pet, Pet other, Random random)
+    {
+        if (pet.CollisionPartner == other && other.CollisionPartner == pet)
+            return pet.PassCollision;
+
+        ClearCollision(pet);
+        ClearCollision(other);
+        bool pass = random.Next(2) == 0;
+        pet.CollisionPartner = other;
+        other.CollisionPartner = pet;
+        pet.PassCollision = other.PassCollision = pass;
+        return pass;
+    }
+
+    static void ClearCollision(Pet pet)
+    {
+        var partner = pet.CollisionPartner;
+        pet.CollisionPartner = null;
+        if (partner?.CollisionPartner == pet)
+            partner.CollisionPartner = null;
+    }
+
+    internal static bool StartEdgeJump(
+        Pet pet,
+        Point next,
+        double direction,
+        IReadOnlyList<Rect> platforms,
+        double scale
+    )
+    {
+        if (pet.Airborne || pet.FallSpeed != 0)
+            return false;
+        double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale,
+            margin = 8 * scale;
+        foreach (var platform in platforms)
+            if (
+                platform.Height > 1
+                && Math.Abs(pet.Feet.Y - platform.Top) < .5
+                && pet.Feet.X + halfWidth > platform.Left
+                && pet.Feet.X - halfWidth < platform.Right
+                && (
+                    direction < 0
+                        ? next.X - halfWidth <= platform.Left + margin
+                        : next.X + halfWidth >= platform.Right - margin
+                )
+            )
+            {
+                pet.AirTick = 0;
+                pet.Airborne = true;
+                pet.FallSpeed = -3.2 * scale;
+                pet.AirSpeedX = direction * 1.35 * scale;
+                pet.WalkLeft = 0;
+                return true;
+            }
+        return false;
     }
 
     static double LandingY(
@@ -491,52 +653,70 @@ internal sealed class Party : IDisposable
 
     internal void DrawPet(DrawingContext dc, Pet p, Point feet)
     {
-        string key = p.Id + "_" + p.Direction;
+        string key = p.Id + "/neutral";
         int f = p.WalkLeft > 0 ? p.Tick / 5 % 4 : 0;
-        bool flip = false;
         int t = p.Action;
-        if (Rest)
+        bool actionAnimation = false;
+        if (p.WalkLeft > 0)
+            key = p.Id + "/walk";
+        if (p.Held)
         {
-            key = p.Id + "_sit";
+            key = p.Id + "/grabbed";
             f = 0;
-            flip = p.Feet.X > FireCenter.X;
+        }
+        else if (p.FallSpeed < 0 || (p.FallSpeed == 0 && p.AirSpeedX != 0))
+        {
+            key = p.Id + "/jump";
+            f = MotionFrame(p.AirTick, Assets.Frames(key).Length);
+        }
+        else if (p.FallSpeed > 0)
+        {
+            key = p.Id + "/fall";
+            f = MotionFrame(p.AirTick, Assets.Frames(key).Length);
+        }
+        else if (Rest)
+        {
+            key = p.Id + "/sit";
+            f = 0;
             if (p.Id == "susie")
             {
                 double time = clock / 30.0;
                 var phase = (time + 1.64) % 4.35;
                 f = phase < .83 ? 0 : phase < 1.48 ? 1 : phase < 2.41 ? 2 : phase < 3.16 ? 1 : 0;
                 if ((time + 7) % 12.8 < 1.14)
-                    key = "susie_glance";
+                    key = "susie/glance";
             }
         }
         else if (t >= 0)
         {
+            actionAnimation = true;
             if (p.Id == "kris")
             {
-                key = t < 3 ? "kris_ready" : "kris_swing";
+                key = t < 3 ? "kris/ready" : "kris/swing";
                 f = t < 3 ? 0 : Math.Min(6, (t - 3) / 2);
             }
             else if (p.Id == "susie")
             {
-                key = t < 35 || t >= 63 ? "susie_ready" : "susie_cast";
+                key = t < 35 || t >= 63 ? "susie/ready" : "susie/cast";
                 f =
                     t < 35 ? t / 5 % 4
                     : t >= 63 ? 0
                     : (t - 35) / 2;
-                flip = p.Side < 0;
             }
             else
             {
                 key =
-                    t < 28 ? "ralsei_blush"
-                    : t < 36 ? "ralsei_ready"
-                    : "ralsei_cast";
+                    t < 28 ? "ralsei/blush"
+                    : t < 36 ? "ralsei/ready"
+                    : "ralsei/cast";
                 f =
                     t < 28 ? 0
                     : t < 36 ? (t - 28) / 2
                     : Math.Min(10, (t - 36) / 2);
             }
         }
+        bool flip =
+            !p.FacingRight && (key == p.Id + "/walk" || actionAnimation);
         Assets.Draw(dc, key, f, feet, Scale, flip);
         if (p.Id == "susie" && t >= 0 && t < 35)
             for (int i = 0; i < 6; i++)
@@ -581,15 +761,19 @@ internal sealed class Party : IDisposable
             }
     }
 
+    internal static int MotionFrame(int ticks, int frameCount) =>
+        (ticks / 5) % frameCount;
+
     internal void ToggleRest()
     {
         Rest = !Rest;
-        Audio.StopOneShots();
         Bolts.Clear();
         foreach (var p in Pets)
         {
             p.Action = -1;
             p.FallSpeed = 0;
+            p.AirSpeedX = 0;
+            p.Airborne = !Rest;
         }
         if (Rest)
         {
@@ -663,7 +847,7 @@ internal sealed class Party : IDisposable
         {
             double halfWidth = (pet.Id == "susie" ? 15 : 12),
                 height = pet.Id == "susie" ? 43 : 41;
-            foreach (var key in new[] { pet.Id + "_sit", pet.Id + "_glance" })
+            foreach (var key in new[] { pet.Id + "/sit", pet.Id + "/glance" })
                 if (Assets.Sprites.TryGetValue(key, out var frames))
                     foreach (var frame in frames)
                     {
@@ -800,7 +984,6 @@ internal sealed class Party : IDisposable
     void OpenChooser(Pet pet)
     {
         CloseChooser();
-        Audio.Pause(true);
         Audio.Play("open");
         var panel = new StackPanel { Background = Brushes.Black };
         var border = new Border
@@ -827,8 +1010,8 @@ internal sealed class Party : IDisposable
                 Height = 90,
                 Paint = dc =>
                 {
-                    Assets.Draw(dc, p.Id + "_face", 0, new Point(39, 66), 2);
-                    Assets.Draw(dc, p.Id + "_name", 0, new Point(39, 84), 1);
+                    Assets.Draw(dc, p.Id + "/face", 0, new Point(39, 66), 2);
+                    Assets.Draw(dc, p.Id + "/name", 0, new Point(39, 84), 1);
                 },
             };
             button.Content = art;
@@ -836,7 +1019,6 @@ internal sealed class Party : IDisposable
             {
                 foreach (var other in Pets)
                     other.Enabled = other == p;
-                Audio.StopOneShots();
                 Audio.Play("select");
                 if (Rest)
                     Seat();
@@ -863,7 +1045,6 @@ internal sealed class Party : IDisposable
                 if (!p.Enabled)
                 {
                     p.Action = -1;
-                    Audio.StopOneShots();
                 }
                 Audio.Play("select");
                 if (Rest)
@@ -881,6 +1062,58 @@ internal sealed class Party : IDisposable
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         panel.Children.Add(footer);
+        var sfxRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(5, 2, 5, 4),
+        };
+        panel.Children.Add(sfxRow);
+        sfxRow.Children.Add(
+            new TextBlock
+            {
+                Text = "SFX",
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 7, 0),
+            }
+        );
+        var volume = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = Audio.SfxVolume * 100,
+            Width = 145,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsMoveToPointEnabled = true,
+            ToolTip = "Sound effects volume",
+        };
+        volume.ValueChanged += (_, _) =>
+        {
+            Audio.SfxVolume = volume.Value / 100;
+            Save();
+        };
+        sfxRow.Children.Add(volume);
+        var mute = new Button
+        {
+            Content = SoundEffectsIcon(),
+            Width = 42,
+            Height = 34,
+            Margin = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(2),
+            Background = Brushes.Black,
+            Foreground = Brushes.White,
+            ToolTip = "Mute sound effects and campfire audio",
+        };
+        mute.Click += (_, _) =>
+        {
+            Audio.Muted = !Audio.Muted;
+            Audio.Fire(Rest && !Hidden);
+            mute.Content = SoundEffectsIcon();
+            Save();
+        };
+        sfxRow.Children.Add(mute);
         var fire = new Button
         {
             Content = Icon(true),
@@ -914,13 +1147,13 @@ internal sealed class Party : IDisposable
             Save();
         };
         footer.Children.Add(sound);
-        chooser = Native.Window(300, 178);
+        chooser = Native.Window(300, 218);
         chooser.Content = border;
         var screen = screens.FirstOrDefault(s => s.Contains(pet.Feet));
         if (screen.Width == 0)
             screen = screens[0];
         chooser.Left = Math.Clamp(pet.Feet.X + 30 * Scale, screen.Left, screen.Right - 300);
-        chooser.Top = Math.Clamp(pet.Feet.Y - 180, screen.Top, screen.Bottom - 178);
+        chooser.Top = Math.Clamp(pet.Feet.Y - 218, screen.Top, screen.Bottom - 218);
         chooser.Deactivated += (_, _) => CloseChooser();
         chooser.ShowActivated = true;
         chooser.Show();
@@ -963,12 +1196,35 @@ internal sealed class Party : IDisposable
         };
     }
 
+    Stage SoundEffectsIcon()
+    {
+        return new Stage
+        {
+            Width = 35,
+            Height = 30,
+            Paint = dc =>
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(3, 11, 6, 8));
+                dc.DrawRectangle(Brushes.White, null, new Rect(9, 8, 5, 14));
+                if (Audio.Muted)
+                {
+                    dc.DrawLine(new Pen(Brushes.Red, 3), new Point(19, 8), new Point(30, 21));
+                    dc.DrawLine(new Pen(Brushes.Red, 3), new Point(30, 8), new Point(19, 21));
+                }
+                else
+                {
+                    dc.DrawRectangle(Brushes.White, null, new Rect(18, 8, 3, 14));
+                    dc.DrawRectangle(Brushes.White, null, new Rect(25, 4, 3, 22));
+                }
+            },
+        };
+    }
+
     void CloseChooser()
     {
         var old = chooser;
         chooser = null;
         old?.Close();
-        Audio.Pause(false);
     }
 
     internal void Save()
@@ -982,6 +1238,7 @@ internal sealed class Party : IDisposable
             Paused = Paused,
             Muted = Audio.Muted,
             FireMuted = Audio.FireMuted,
+            SfxVolume = Audio.SfxVolume,
             Pets = Pets.Select(p => new SavedPet
                 {
                     Id = p.Id,
@@ -1007,6 +1264,7 @@ internal sealed class Party : IDisposable
             Paused = state.Paused;
             Audio.Muted = state.Muted;
             Audio.FireMuted = state.FireMuted;
+            Audio.SfxVolume = state.SfxVolume;
             foreach (var saved in state.Pets)
             {
                 var p = Pets.FirstOrDefault(p => p.Id == saved.Id);
@@ -1027,6 +1285,7 @@ internal sealed class Party : IDisposable
     {
         Save();
         timer.Stop();
+        gravityTimer.Stop();
         Audio.Dispose();
         tray.Dispose();
         CloseChooser();
@@ -1041,6 +1300,7 @@ internal sealed class Party : IDisposable
         public bool Paused { get; set; }
         public bool Muted { get; set; }
         public bool FireMuted { get; set; }
+        public double SfxVolume { get; set; } = .65;
         public SavedPet[] Pets { get; set; } = Array.Empty<SavedPet>();
     }
 

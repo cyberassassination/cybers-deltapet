@@ -10,7 +10,7 @@ The Windows installer is unsigned. Your system may warn about an unknown publish
 
 ## Controls
 
-Click Kris to swing, Susie to charge and cast Rude Buster toward your pointer, or Ralsei to blush and heal. Hold and drag to move a character. Right-click for portraits and party checkboxes. Click the flame to gather or leave camp, and the speaker to toggle just the fire sound. Drag a seated character to move the group. Characters fall under gravity and land on visible windows and the taskbar.
+Click Kris to swing, Susie to charge and cast Rude Buster toward your pointer, or Ralsei to blush and heal. Hold and drag to move a character; on Windows, picking one up and letting go plays grab and fall sounds, and characters jump from platform edges before falling. Right-click for portraits, party checkboxes, SFX volume, and master mute. Click the flame to gather or leave camp, and the campfire speaker to toggle just the fire sound. Drag a seated character to move the group.
 
 ## Development
 

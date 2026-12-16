@@ -19,18 +19,60 @@ internal static class Verification
         Directory.CreateDirectory(output);
         try
         {
+            var exposed = Native.ExposedPlatformSegments(
+                new Rect(0, 100, 100, 20),
+                new[] { new Rect(30, 50, 40, 60), new Rect(80, 101, 10, 20) }
+            );
+            if (
+                exposed.Length != 2
+                || exposed[0] != new Rect(0, 100, 30, 20)
+                || exposed[1] != new Rect(70, 100, 30, 20)
+            )
+                throw new Exception("Covered window areas remained valid platforms");
+            if (
+                !Party.FacesRight(new Point(10, 20), new Point(11, 20))
+                || Party.FacesRight(new Point(10, 20), new Point(9, 20))
+            )
+                throw new Exception("Action direction did not follow the cursor");
+
             foreach (var pair in assets.Sounds)
             {
                 using var file = File.OpenRead(pair.Value);
                 if (file.Length < 44)
                     throw new Exception("Invalid sound: " + pair.Key);
             }
+            using (var fallSound = new BinaryReader(File.OpenRead(assets.Sounds["snd_fall"])))
+            {
+                if (
+                    new string(fallSound.ReadChars(4)) != "RIFF"
+                    || fallSound.BaseStream.Seek(8, SeekOrigin.Begin) != 8
+                    || new string(fallSound.ReadChars(4)) != "WAVE"
+                    || fallSound.BaseStream.Seek(20, SeekOrigin.Begin) != 20
+                    || fallSound.ReadUInt16() != 1
+                )
+                    throw new Exception("Fall sound must be uncompressed PCM WAV");
+            }
             foreach (
                 string key in new[]
                 {
-                    "kris_down",
-                    "susie_cast",
-                    "ralsei_cast",
+                    "kris/neutral",
+                    "kris/walk",
+                    "susie/neutral",
+                    "susie/walk",
+                    "ralsei/neutral",
+                    "ralsei/walk",
+                    "missing",
+                    "kris/jump",
+                    "susie/jump",
+                    "ralsei/jump",
+                    "kris/fall",
+                    "susie/fall",
+                    "ralsei/fall",
+                    "kris/grabbed",
+                    "susie/grabbed",
+                    "ralsei/grabbed",
+                    "susie/cast",
+                    "ralsei/cast",
                     "beam",
                     "star",
                     "sparkle",
@@ -38,6 +80,21 @@ internal static class Verification
             )
                 if (!assets.Sprites.ContainsKey(key))
                     throw new Exception("Missing sprite: " + key);
+            foreach (string key in new[] { "snd_grab", "snd_fall" })
+                if (!assets.Sounds.ContainsKey(key))
+                    throw new Exception("Missing sound: " + key);
+            if (!ReferenceEquals(assets.Frames("unavailable_animation"), assets.Frames("missing")))
+                throw new Exception("Unavailable animation did not use the missing sprite");
+            if (assets.Frames("ralsei/jump").Length < 2 || assets.Frames("ralsei/fall").Length < 2)
+                throw new Exception("Ralsei jump/fall animation frames are missing");
+            if (assets.Frames("susie/jump").Length != 3 || assets.Frames("susie/fall").Length != 3)
+                throw new Exception("Susie jump/fall animation frames are missing");
+            if (
+                Party.MotionFrame(5, 3) != 1
+                || Party.MotionFrame(15, 3) != 0
+                || Party.MotionFrame(1000, 3) != 2
+            )
+                throw new Exception("Air animation did not loop");
             using var party = new Party(assets, true);
             party.Audio.Muted = true;
             party.Paused = true;
@@ -58,6 +115,53 @@ internal static class Verification
                 if (stream.Length < 100)
                     throw new Exception("Empty render " + name);
             }
+            byte[] RenderPixels(Action<DrawingContext> paint)
+            {
+                var visual = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+                using (var dc = visual.RenderOpen())
+                    paint(dc);
+                var bitmap = new RenderTargetBitmap(900, 500, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                var pixels = new byte[900 * 500 * 4];
+                bitmap.CopyPixels(pixels, 900 * 4, 0);
+                return pixels;
+            }
+            var facingTest = party.Pets.First(p => p.Id == "kris");
+            facingTest.FacingRight = true;
+            byte[] idleFacingRight = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = false;
+            byte[] idleFacingLeft = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.Action = 5;
+            byte[] actionFacingLeft = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = true;
+            byte[] actionFacingRight = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.Action = -1;
+            facingTest.WalkLeft = 10;
+            byte[] walkFacingRight = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = false;
+            byte[] walkFacingLeft = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = true;
+            facingTest.WalkLeft = 0;
+            if (
+                !idleFacingRight.SequenceEqual(idleFacingLeft)
+                || actionFacingLeft.SequenceEqual(actionFacingRight)
+                || walkFacingRight.SequenceEqual(walkFacingLeft)
+            )
+                throw new Exception("Idle poses should stay fixed while walk/actions face direction");
+
             foreach (var pet in party.Pets)
             {
                 party.Attack(pet);
@@ -69,6 +173,15 @@ internal static class Verification
                     : 48;
                 Capture(pet.Id + "-action", dc => party.DrawPet(dc, pet, new Point(450, 300)));
                 pet.Action = -1;
+                pet.Held = true;
+                Capture(pet.Id + "-grabbed", dc => party.DrawPet(dc, pet, new Point(450, 300)));
+                pet.Held = false;
+                pet.FallSpeed = -1;
+                pet.AirTick = 1000;
+                Capture(pet.Id + "-jump", dc => party.DrawPet(dc, pet, new Point(450, 300)));
+                pet.FallSpeed = 1;
+                Capture(pet.Id + "-fall", dc => party.DrawPet(dc, pet, new Point(450, 300)));
+                pet.FallSpeed = 0;
             }
             var bolt = new Bolt(new Point(100, 250), new Point(700, 180), 2, 1);
             if ((bolt.Path[^1].P - new Point(700, 180)).Length > .01 || bolt.Path.Count < 13)
@@ -81,19 +194,18 @@ internal static class Verification
             if (near.Path.Max(p => (p.P - new Point(200, 200)).Length) < 40)
                 throw new Exception("Near target arc absent");
             party.Audio.Muted = false;
+            party.Audio.SfxVolume = .3;
+            if (Math.Abs(party.Audio.SfxVolume - .3) > .001)
+                throw new Exception("SFX volume setting was not applied");
             party.Audio.Play("charge");
-            party.Audio.Pause(true);
-            party.Audio.Muted = true;
-            party.Audio.Pause(false);
-            if (party.Audio.ActiveOneShots != 0)
-                throw new Exception("Master mute retained or resumed an active sound");
-            party.Audio.Muted = false;
             party.Audio.Play("sword");
-            party.Audio.Pause(true);
-            party.Audio.StopOneShots();
-            party.Audio.Pause(false);
+            party.Audio.Play("snd_fall");
+            if (party.Audio.ActiveOneShots != 3)
+                throw new Exception("One-shot sounds did not overlap");
+            party.Audio.Muted = true;
             if (party.Audio.ActiveOneShots != 0)
-                throw new Exception("Cancelled sound resumed");
+                throw new Exception("Master mute retained an active sound");
+            party.Audio.SfxVolume = .65;
             party.Audio.Muted = true;
             var held = party.Pets.First(p => p.Id == "susie");
             held.Held = true;
@@ -111,8 +223,47 @@ internal static class Verification
             if (held.Action != -1 || held.WalkLeft != 0 || party.Bolts.Count != 0)
                 throw new Exception("Dragged character resumed an interrupted action");
             var gravityPet = party.Pets.First(p => p.Id == "kris");
+            var edgePet = new Pet("kris", new Point(185, 150));
+            var jumpPlatforms = new[]
+            {
+                new Rect(100, 150, 100, 80),
+                new Rect(0, 350, 500, 40),
+            };
+            if (
+                !Party.StartEdgeJump(
+                    edgePet,
+                    new Point(190, 150),
+                    1,
+                    jumpPlatforms,
+                    party.Scale
+                )
+                || edgePet.FallSpeed >= 0
+                || edgePet.AirSpeedX <= 0
+                || !edgePet.Airborne
+            )
+                throw new Exception("Character did not jump from a platform edge");
+            double jumpStartX = edgePet.Feet.X;
+            Party.ApplyGravity(edgePet, jumpPlatforms, party.Scale);
+            if (
+                edgePet.Feet.Y >= 150
+                || edgePet.FallSpeed >= 0
+                || edgePet.Feet.X <= jumpStartX
+            )
+                throw new Exception("Jump did not follow its diagonal trajectory");
+            for (int i = 0; i < 100; i++)
+                Party.ApplyGravity(edgePet, jumpPlatforms, party.Scale);
+            if (
+                edgePet.Feet.Y != 350
+                || edgePet.FallSpeed != 0
+                || edgePet.AirSpeedX != 0
+                || edgePet.Airborne
+            )
+                throw new Exception("Jump trajectory did not end on landing");
+
             gravityPet.Feet = new Point(160, 80);
+            gravityPet.Home = gravityPet.Feet;
             gravityPet.FallSpeed = 0;
+            gravityPet.FallSoundPlayed = true;
             var ledges = new[]
             {
                 new Rect(100, 150, 120, 80),
@@ -120,20 +271,60 @@ internal static class Verification
             };
             for (int i = 0; i < 100; i++)
                 Party.ApplyGravity(gravityPet, ledges, party.Scale);
-            if (gravityPet.Feet.Y != 150 || gravityPet.FallSpeed != 0)
+            if (
+                gravityPet.Feet.Y != 150
+                || gravityPet.Home.Y != 150
+                || gravityPet.FallSpeed != 0
+                || gravityPet.Airborne
+                || gravityPet.FallSoundPlayed
+            )
                 throw new Exception("Character did not land on a window");
             gravityPet.Feet = new Point(300, 150);
+            gravityPet.Home = gravityPet.Feet;
             gravityPet.FallSpeed = 0;
             for (int i = 0; i < 100; i++)
                 Party.ApplyGravity(gravityPet, ledges, party.Scale);
-            if (gravityPet.Feet.Y != 350 || gravityPet.FallSpeed != 0)
+            if (
+                gravityPet.Feet.Y != 350
+                || gravityPet.Home.Y != 350
+                || gravityPet.FallSpeed != 0
+            )
                 throw new Exception("Character did not fall onto the taskbar");
-            party.Paused = false;
-            gravityPet.Wait = 0;
-            gravityPet.WalkLeft = 0;
-            party.Step();
-            if (gravityPet.Direction is not ("left" or "right"))
-                throw new Exception("Random walk selected a vertical direction");
+            var collisionRandom = new Random(1234);
+            int passCount = 0;
+            for (int i = 0; i < 1000; i++)
+            {
+                var a = new Pet("kris", new Point());
+                var b = new Pet("susie", new Point());
+                bool pass = Party.PassEachOther(a, b, collisionRandom);
+                if (Party.PassEachOther(b, a, collisionRandom) != pass)
+                    throw new Exception("Pair collision decision was inconsistent");
+                if (pass)
+                    passCount++;
+            }
+            if (passCount < 400 || passCount > 600)
+                throw new Exception("Characters do not pass each other about half the time");
+            var nearbyPet = new Pet("ralsei", new Point(145, 100));
+            gravityPet.Feet = new Point(100, 100);
+            bool passNearby = Party.PassEachOther(gravityPet, nearbyPet, new Random(7));
+            if (
+                Party.BlockedByPet(
+                    gravityPet,
+                    new Point(110, 100),
+                    new[] { gravityPet, nearbyPet },
+                    party.Scale,
+                    new Random(8)
+                )
+                    == passNearby
+                || Party.BlockedByPet(
+                    gravityPet,
+                    new Point(90, 100),
+                    new[] { gravityPet, nearbyPet },
+                    party.Scale,
+                    new Random(9)
+                )
+            )
+                throw new Exception("Pair collision decision was not respected");
             party.ToggleRest();
             foreach (var screen in Native.Screens())
             foreach (
@@ -193,15 +384,22 @@ internal static class Verification
                         {
                             "resources decode",
                             "three dispatched action poses",
+                            "idle poses retain orientation while walk/actions face direction",
                             "rude buster trail",
                             "eight impact fragments",
                             "near target arc",
+                            "grabbed and jump poses render with missing-sprite fallback",
+                            "Ralsei jump/fall animations use their supplied frames",
+                            "jump and fall poses follow vertical momentum",
+                            "edge jump starts and holds the last animation frame",
                             "rest edge formations stay fixed through 180 ticks",
                             "held character charge and position frozen",
                             "drag release cancels walking and charged spell",
                             "gravity lands on windows and the taskbar",
-                            "random walking only selects left and right",
-                            "master mute and cancellation clear one-shot players",
+                            "landed characters update their walking anchor and can separate",
+                            "characters pass each other in about half of encounters",
+                            "PCM fall sound and fall-sound latch reset after landing",
+                            "one-shot sounds overlap and master mute stops them",
                         },
                     },
                     new JsonSerializerOptions { WriteIndented = true }
