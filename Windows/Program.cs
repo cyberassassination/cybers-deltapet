@@ -291,7 +291,11 @@ internal sealed class Pet
     internal bool Enabled = true;
     internal bool Held,
         Airborne,
-        FallSoundPlayed;
+        FallSoundPlayed,
+        ClimbingWindow,
+        ClimbingScreen;
+    internal double? WindowClimbTargetX;
+    internal double? WindowClimbTargetY;
     internal int AirTick;
     internal Pet? CollisionPartner;
     internal bool PassCollision;
@@ -437,6 +441,8 @@ internal sealed class Stage : FrameworkElement
 
 internal static class Native
 {
+    internal readonly record struct Display(Rect WorkingArea, Rect Bounds);
+
     delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -515,22 +521,30 @@ internal static class Native
         SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80 | 0x08000000 | (passive ? 0x20 : 0));
     }
 
-    internal static Rect[] Screens() =>
+    internal static Display[] Displays() =>
         Forms
-            .Screen.AllScreens.Select(s => new Rect(
-                s.WorkingArea.X / Dpi,
-                s.WorkingArea.Y / Dpi,
-                s.WorkingArea.Width / Dpi,
-                s.WorkingArea.Height / Dpi
+            .Screen.AllScreens.Select(s => new Display(
+                new Rect(
+                    s.WorkingArea.X / Dpi,
+                    s.WorkingArea.Y / Dpi,
+                    s.WorkingArea.Width / Dpi,
+                    s.WorkingArea.Height / Dpi
+                ),
+                new Rect(
+                    s.Bounds.X / Dpi,
+                    s.Bounds.Y / Dpi,
+                    s.Bounds.Width / Dpi,
+                    s.Bounds.Height / Dpi
+                )
             ))
             .ToArray();
 
+    internal static Rect[] Screens() => Displays().Select(s => s.WorkingArea).ToArray();
+
     internal static Rect[] Platforms()
     {
-        var platforms = Screens()
-            .Select(s => new Rect(s.Left, s.Bottom, s.Width, 1))
-            .ToList();
-        var visibleWindows = new List<Rect>();
+        var displays = Displays();
+        var windows = new List<(Rect Bounds, string ClassName)>();
         EnumWindows(
             (hwnd, _) =>
             {
@@ -567,15 +581,59 @@ internal static class Native
                 if (rect.Width <= 0 || rect.Height <= 0)
                     return true;
 
-                if (taskbar || (rect.Width >= 64 && rect.Height >= 40))
-                    platforms.AddRange(ExposedPlatformSegments(rect, visibleWindows));
-                visibleWindows.Add(rect);
+                windows.Add((rect, className));
                 return true;
             },
             IntPtr.Zero
         );
+
+        var fullscreenDisplays = displays
+            .Where(display =>
+                windows.Any(window =>
+                    window.ClassName is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+                    && IsFullscreenWindow(window.Bounds, display.Bounds)
+                )
+            )
+            .Select(display => display.Bounds)
+            .ToArray();
+        var platforms = displays
+            .Select(display =>
+                ScreenFloor(
+                    display.WorkingArea,
+                    display.Bounds,
+                    fullscreenDisplays.Any(bounds => bounds == display.Bounds)
+                )
+            )
+            .ToList();
+        var visibleWindows = new List<Rect>();
+        foreach (var (rect, className) in windows)
+        {
+            bool taskbar = className is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+            bool taskbarOnFullscreenDisplay =
+                taskbar && fullscreenDisplays.Any(bounds => bounds.IntersectsWith(rect));
+            if (
+                !taskbarOnFullscreenDisplay
+                && (taskbar || (rect.Width >= 64 && rect.Height >= 40))
+            )
+                platforms.AddRange(ExposedPlatformSegments(rect, visibleWindows));
+            visibleWindows.Add(rect);
+        }
         return platforms.ToArray();
     }
+
+    internal static bool IsFullscreenWindow(Rect window, Rect display)
+    {
+        const double edgeTolerance = 2;
+        return window.Left <= display.Left + edgeTolerance
+            && window.Top <= display.Top + edgeTolerance
+            && window.Right >= display.Right - edgeTolerance
+            && window.Bottom >= display.Bottom - edgeTolerance;
+    }
+
+    internal static Rect ScreenFloor(Rect workingArea, Rect display, bool fullscreen) =>
+        fullscreen
+            ? new Rect(display.Left, display.Bottom, display.Width, 1)
+            : new Rect(workingArea.Left, workingArea.Bottom, workingArea.Width, 1);
 
     static bool IsInvisible(IntPtr hwnd)
     {

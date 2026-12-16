@@ -10,7 +10,7 @@ The Windows installer is unsigned. Your system may warn about an unknown publish
 
 ## Controls
 
-Click Kris to swing, Susie to charge and cast Rude Buster toward your pointer, or Ralsei to blush and heal. Hold and drag to move a character; on Windows, picking one up and letting go plays grab and fall sounds, and characters jump from platform edges before falling. Right-click for portraits, party checkboxes, SFX volume, and master mute. Click the flame to gather or leave camp, and the campfire speaker to toggle just the fire sound. Drag a seated character to move the group.
+Click Kris to swing, Susie to charge and cast Rude Buster toward your pointer, or Ralsei to blush and heal. During an action, the character keeps facing the mouse until the action ends. Hold and drag to move a character; on Windows, picking one up and letting go plays grab and fall sounds, characters jump from platform edges, climb window sides and jump onto their tops, and climb screen sides while facing the wall before wall-jumping inward. Characters can approach screen edges without their sprites going offscreen. A fully fullscreen window replaces the taskbar as a floor, so characters can walk along the display's bottom edge. Right-click for portraits, party checkboxes, SFX volume, and master mute. Click the flame to gather or leave camp, and the campfire speaker to toggle just the fire sound. Drag a seated character to move the group.
 
 ## Development
 

@@ -126,6 +126,10 @@ internal sealed class Party : IDisposable
         pet.WalkLeft = 0;
         pet.FallSpeed = 0;
         pet.AirSpeedX = 0;
+        pet.WindowClimbTargetX = null;
+        pet.WindowClimbTargetY = null;
+        pet.ClimbingWindow = false;
+        pet.ClimbingScreen = false;
         pet.Airborne = false;
         pet.FallSoundPlayed = false;
         pet.AirTick = 0;
@@ -175,11 +179,14 @@ internal sealed class Party : IDisposable
                     var desired = FireCenter + (original + delta - pet.Feet);
                     FireCenter = desired;
                     Seat();
+                    PositionBodies();
                 }
                 else
+                {
                     pet.Feet = Clamp(original + delta);
+                    PositionBody(pet);
+                }
                 pet.Home = pet.Feet;
-                PositionBodies();
                 stage.InvalidateVisual();
             }
         };
@@ -230,8 +237,8 @@ internal sealed class Party : IDisposable
                 )
                 .First();
         return new Point(
-            Math.Clamp(p.X, s.Left + 35 * Scale, s.Right - 35 * Scale),
-            Math.Clamp(p.Y, s.Top + 70 * Scale, s.Bottom)
+            Math.Clamp(p.X, s.Left + 15 * Scale, s.Right - 15 * Scale),
+            Math.Clamp(p.Y, s.Top + 43 * Scale, s.Bottom)
         );
     }
 
@@ -252,15 +259,31 @@ internal sealed class Party : IDisposable
     internal void PositionBodies()
     {
         foreach (var p in Pets)
+            PositionBody(p);
+    }
+
+    void PositionBody(Pet pet)
+    {
+        double width = (pet.Id == "susie" ? 30 : 24) * Scale;
+        double height = (pet.Id == "susie" ? 43 : 41) * Scale;
+        double left = pet.Feet.X - width / 2;
+        double top = pet.Feet.Y - height;
+        if (pet.Body.Width != width)
+            pet.Body.Width = width;
+        if (pet.Body.Height != height)
+            pet.Body.Height = height;
+        if (pet.Body.Left != left)
+            pet.Body.Left = left;
+        if (pet.Body.Top != top)
+            pet.Body.Top = top;
+
+        bool shouldShow = pet.Enabled && !Hidden;
+        if (pet.Body.IsVisible != shouldShow)
         {
-            p.Body.Width = (p.Id == "susie" ? 30 : 24) * Scale;
-            p.Body.Height = (p.Id == "susie" ? 43 : 41) * Scale;
-            p.Body.Left = p.Feet.X - p.Body.Width / 2;
-            p.Body.Top = p.Feet.Y - p.Body.Height;
-            if (p.Enabled && !Hidden)
-                p.Body.Show();
+            if (shouldShow)
+                pet.Body.Show();
             else
-                p.Body.Hide();
+                pet.Body.Hide();
         }
     }
 
@@ -305,6 +328,10 @@ internal sealed class Party : IDisposable
                 p.Action = -1;
                 p.FallSpeed = 0;
                 p.AirSpeedX = 0;
+                p.WindowClimbTargetX = null;
+                p.WindowClimbTargetY = null;
+                p.ClimbingWindow = false;
+                p.ClimbingScreen = false;
                 p.Airborne = true;
             }
         }
@@ -321,8 +348,8 @@ internal sealed class Party : IDisposable
         }
         if (p.Action >= 0)
             return;
-        p.FacingRight = FacesRight(p.Feet, Native.Cursor());
         p.Action = 0;
+        UpdateActionFacing(p, Native.Cursor());
         p.WalkLeft = 0;
         Audio.Play(
             p.Id == "susie" ? "charge"
@@ -332,6 +359,12 @@ internal sealed class Party : IDisposable
     }
 
     internal static bool FacesRight(Point character, Point target) => target.X >= character.X;
+
+    internal static void UpdateActionFacing(Pet pet, Point target)
+    {
+        if (pet.Action >= 0)
+            pet.FacingRight = FacesRight(pet.Feet, target);
+    }
 
     internal void Step()
     {
@@ -356,6 +389,7 @@ internal sealed class Party : IDisposable
                 p.AirTick = p.AirTick == int.MaxValue ? 0 : p.AirTick + 1;
             if (p.Action >= 0)
             {
+                UpdateActionFacing(p, Native.Cursor());
                 p.Action++;
                 int t = p.Action;
                 if (p.Id == "kris")
@@ -424,10 +458,17 @@ internal sealed class Party : IDisposable
                     p.WalkLeft = 0;
                 else
                 {
-                    if (!p.Airborne)
+                    bool climbed = TryStartWindowClimb(p, p.Feet, next, platforms, Scale);
+                    if (!climbed)
+                        climbed = TryStartScreenClimb(p, p.Feet, next, d.X, screens, Scale);
+                    if (climbed)
+                        p.WalkLeft = 0;
+                    else
+                    {
                         StartEdgeJump(p, next, d.X, platforms, Scale);
-                    p.Feet = next;
-                    p.WalkLeft -= .83 * Scale;
+                        p.Feet = next;
+                        p.WalkLeft -= .83 * Scale;
+                    }
                 }
                 if (p.WalkLeft <= 0)
                 {
@@ -458,12 +499,34 @@ internal sealed class Party : IDisposable
                 continue;
             Point previousPosition = pet.Feet;
             double previousFallSpeed = pet.FallSpeed;
+            bool wasClimbing = pet.ClimbingWindow;
+            var next = new Point(
+                pet.Feet.X + pet.AirSpeedX,
+                pet.Feet.Y + pet.FallSpeed + .1375 * Scale
+            );
+            if (
+                !pet.ClimbingWindow
+                && !pet.ClimbingScreen
+                && !TryStartWindowClimb(pet, pet.Feet, next, platforms, Scale)
+            )
+                TryStartScreenClimb(
+                    pet,
+                    pet.Feet,
+                    next,
+                    Math.Sign(pet.AirSpeedX),
+                    screens,
+                    Scale
+                );
             ApplyGravity(pet, platforms, Scale);
             if (previousFallSpeed < 0 && pet.FallSpeed > 0)
                 pet.AirTick = 0;
             if (
-                (previousFallSpeed >= 0 && pet.FallSpeed > 0)
-                || (previousFallSpeed < 0 && pet.FallSpeed >= 0)
+                !wasClimbing
+                && !pet.ClimbingWindow
+                && (
+                    (previousFallSpeed >= 0 && pet.FallSpeed > 0)
+                    || (previousFallSpeed < 0 && pet.FallSpeed >= 0)
+                )
             )
                 PlayFall(pet);
             moved |= pet.Feet != previousPosition;
@@ -485,6 +548,42 @@ internal sealed class Party : IDisposable
 
     internal static void ApplyGravity(Pet pet, IReadOnlyList<Rect> platforms, double scale)
     {
+        if (pet.ClimbingWindow || pet.ClimbingScreen)
+        {
+            double climbNextX = pet.Feet.X,
+                climbNextY = pet.Feet.Y,
+                targetY = pet.WindowClimbTargetY ?? pet.Feet.Y;
+            if (pet.Feet.Y > targetY)
+            {
+                pet.FallSpeed = -scale;
+                climbNextY = Math.Max(targetY, pet.Feet.Y - scale);
+            }
+            else if (pet.ClimbingScreen)
+            {
+                pet.ClimbingScreen = false;
+                pet.WindowClimbTargetY = null;
+                pet.FacingRight = !pet.FacingRight;
+                pet.FallSpeed = -3.2 * scale;
+                pet.AirSpeedX = (pet.FacingRight ? 1 : -1) * 1.35 * scale;
+                pet.Airborne = true;
+                pet.FallSoundPlayed = false;
+                pet.AirTick = 0;
+            }
+            else if (pet.ClimbingWindow && pet.WindowClimbTargetX is double climbLandingX)
+            {
+                double direction = Math.Sign(climbLandingX - pet.Feet.X);
+                pet.ClimbingWindow = false;
+                pet.WindowClimbTargetY = null;
+                pet.FallSpeed = -3.2 * scale;
+                pet.AirSpeedX = direction * 1.35 * scale;
+                pet.Airborne = true;
+                pet.FallSoundPlayed = false;
+                pet.AirTick = 0;
+            }
+            pet.Feet = new Point(climbNextX, climbNextY);
+            return;
+        }
+
         double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale;
         foreach (var platform in platforms)
             if (
@@ -497,6 +596,10 @@ internal sealed class Party : IDisposable
             )
             {
                 pet.FallSpeed = 0;
+                pet.WindowClimbTargetX = null;
+                pet.WindowClimbTargetY = null;
+                pet.ClimbingWindow = false;
+                pet.ClimbingScreen = false;
                 pet.Airborne = false;
                 pet.FallSoundPlayed = false;
                 pet.AirTick = 0;
@@ -507,7 +610,20 @@ internal sealed class Party : IDisposable
         pet.Airborne = true;
         pet.FallSpeed = Math.Min(pet.FallSpeed + .1375 * scale, 8 * scale);
         double nextY = previousY + pet.FallSpeed;
-        var next = new Point(pet.Feet.X + pet.AirSpeedX, nextY);
+        double nextX = pet.Feet.X + pet.AirSpeedX;
+        if (pet.WindowClimbTargetX is double targetX)
+        {
+            bool reachedTarget = pet.AirSpeedX > 0
+                ? nextX >= targetX
+                : nextX <= targetX;
+            if (reachedTarget)
+            {
+                nextX = targetX;
+                pet.AirSpeedX = 0;
+                pet.WindowClimbTargetX = null;
+            }
+        }
+        var next = new Point(nextX, nextY);
         double landingY = LandingY(
             pet,
             pet.Feet,
@@ -521,6 +637,9 @@ internal sealed class Party : IDisposable
             pet.Home.Y = landingY;
             pet.FallSpeed = 0;
             pet.AirSpeedX = 0;
+            pet.WindowClimbTargetX = null;
+            pet.WindowClimbTargetY = null;
+            pet.ClimbingWindow = false;
             pet.Airborne = false;
             pet.FallSoundPlayed = false;
             pet.AirTick = 0;
@@ -618,6 +737,113 @@ internal sealed class Party : IDisposable
         return false;
     }
 
+    internal static bool TryStartWindowClimb(
+        Pet pet,
+        Point from,
+        Point to,
+        IReadOnlyList<Rect> windows,
+        double scale
+    )
+    {
+        if (pet.ClimbingWindow || pet.ClimbingScreen || pet.WindowClimbTargetX.HasValue)
+            return false;
+        double halfWidth = (pet.Id == "susie" ? 15 : 12) * scale,
+            height = (pet.Id == "susie" ? 43 : 38) * scale;
+        foreach (var window in windows)
+        {
+            if (window.Width < 64 || window.Height < 40)
+                continue;
+
+            double direction;
+            if (
+                to.X > from.X
+                && from.X + halfWidth <= window.Left
+                && to.X + halfWidth >= window.Left
+            )
+                direction = 1;
+            else if (
+                to.X < from.X
+                && from.X - halfWidth >= window.Right
+                && to.X - halfWidth <= window.Right
+            )
+                direction = -1;
+            else
+                continue;
+
+            if (pet.Feet.Y <= window.Top + .5 || pet.Feet.Y - height >= window.Bottom)
+                continue;
+
+            double targetX = direction > 0
+                ? window.Left + halfWidth
+                : window.Right - halfWidth;
+
+            pet.FallSpeed = 0;
+            pet.AirSpeedX = 0;
+            pet.WindowClimbTargetX = targetX;
+            pet.WindowClimbTargetY = window.Top + 8 * scale;
+            pet.Feet = new Point(
+                direction > 0 ? window.Left - halfWidth : window.Right + halfWidth,
+                pet.Feet.Y
+            );
+            pet.Airborne = true;
+            pet.ClimbingWindow = true;
+            pet.ClimbingScreen = false;
+            pet.FallSoundPlayed = false;
+            pet.AirTick = 0;
+            pet.WalkLeft = 0;
+            pet.FacingRight = direction > 0;
+            return true;
+        }
+        return false;
+    }
+
+    internal static bool TryStartScreenClimb(
+        Pet pet,
+        Point from,
+        Point to,
+        double movementDirection,
+        IReadOnlyList<Rect> screens,
+        double scale
+    )
+    {
+        var screen = screens.FirstOrDefault(s => s.Contains(from));
+        if (screen.IsEmpty || screen.Width == 0)
+            screen = screens
+                .OrderBy(s =>
+                    Math.Pow(s.Left + s.Width / 2 - from.X, 2)
+                    + Math.Pow(s.Top + s.Height / 2 - from.Y, 2)
+                )
+                .FirstOrDefault();
+        if (screen.Width == 0)
+            return false;
+
+        double boundary = 15 * scale,
+            left = screen.Left + boundary,
+            right = screen.Right - boundary;
+        double direction;
+        if (movementDirection < 0 && (from.X <= left || to.X <= left))
+            direction = 1;
+        else if (movementDirection > 0 && (from.X >= right || to.X >= right))
+            direction = -1;
+        else
+            return false;
+
+        pet.Feet = new Point(Math.Clamp(to.X, left, right), from.Y);
+        pet.FallSpeed = 0;
+        pet.AirSpeedX = 0;
+        pet.WindowClimbTargetX = null;
+        pet.WindowClimbTargetY = null;
+        pet.ClimbingWindow = false;
+        pet.ClimbingScreen = true;
+        pet.WindowClimbTargetY = screen.Top + 43 * scale;
+        pet.Airborne = true;
+        pet.FallSoundPlayed = false;
+        pet.AirTick = 0;
+        pet.WalkLeft = 0;
+        pet.FacingRight = direction < 0;
+        return true;
+    }
+
     static double LandingY(
         Pet pet,
         Point from,
@@ -663,6 +889,11 @@ internal sealed class Party : IDisposable
         {
             key = p.Id + "/grabbed";
             f = 0;
+        }
+        else if (p.ClimbingWindow || p.ClimbingScreen)
+        {
+            key = p.Id + "/climb";
+            f = MotionFrame(p.AirTick, Assets.Frames(key).Length);
         }
         else if (p.FallSpeed < 0 || (p.FallSpeed == 0 && p.AirSpeedX != 0))
         {
@@ -715,10 +946,12 @@ internal sealed class Party : IDisposable
                     : Math.Min(10, (t - 36) / 2);
             }
         }
-        bool airAnimation = key == p.Id + "/jump" || key == p.Id + "/fall";
-        bool flip = airAnimation
-            ? p.FacingRight
-            : !p.FacingRight && (key == p.Id + "/walk" || actionAnimation);
+        bool jumpAnimation = key == p.Id + "/jump";
+        bool fallAnimation = key == p.Id + "/fall";
+        bool flip = jumpAnimation || fallAnimation
+            ? !p.FacingRight
+            : !p.FacingRight
+                && (key == p.Id + "/walk" || key == p.Id + "/climb" || actionAnimation);
         Assets.Draw(dc, key, f, feet, Scale, flip);
         if (p.Id == "susie" && t >= 0 && t < 35)
             for (int i = 0; i < 6; i++)
@@ -775,6 +1008,10 @@ internal sealed class Party : IDisposable
             p.Action = -1;
             p.FallSpeed = 0;
             p.AirSpeedX = 0;
+            p.WindowClimbTargetX = null;
+            p.WindowClimbTargetY = null;
+            p.ClimbingWindow = false;
+            p.ClimbingScreen = false;
             p.Airborne = !Rest;
         }
         if (Rest)
