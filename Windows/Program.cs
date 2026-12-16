@@ -552,6 +552,10 @@ internal static class Native
                         return true;
                 }
 
+                int extendedStyle = GetWindowLong(hwnd, -20);
+                if (IsOverlayWindowStyle(extendedStyle))
+                    return true;
+
                 if (!GetWindowRect(hwnd, out var native))
                     return true;
                 var rect = new Rect(
@@ -590,6 +594,16 @@ internal static class Native
         )
             return true;
         return false;
+    }
+
+    internal static bool IsOverlayWindowStyle(int extendedStyle)
+    {
+        const int toolWindow = 0x00000080,
+            layeredWindow = 0x00080000,
+            transparentWindow = 0x00000020;
+        return (extendedStyle & toolWindow) != 0
+            || (extendedStyle & (layeredWindow | transparentWindow))
+                == (layeredWindow | transparentWindow);
     }
 
     internal static Rect[] ExposedPlatformSegments(Rect platform, IReadOnlyList<Rect> windowsAbove)

@@ -34,6 +34,12 @@ internal static class Verification
                 || Party.FacesRight(new Point(10, 20), new Point(9, 20))
             )
                 throw new Exception("Action direction did not follow the cursor");
+            if (
+                !Native.IsOverlayWindowStyle(0x00000080)
+                || !Native.IsOverlayWindowStyle(0x00080020)
+                || Native.IsOverlayWindowStyle(0)
+            )
+                throw new Exception("Overlay windows were not excluded from platforms");
 
             foreach (var pair in assets.Sounds)
             {
@@ -153,14 +159,57 @@ internal static class Verification
             byte[] walkFacingLeft = RenderPixels(dc =>
                 party.DrawPet(dc, facingTest, new Point(450, 300))
             );
-            facingTest.FacingRight = true;
             facingTest.WalkLeft = 0;
+            facingTest.FallSpeed = -1;
+            facingTest.FacingRight = true;
+            byte[] jumpFacingRight = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = false;
+            byte[] jumpFacingLeft = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            byte[] expectedJumpFacingRight = RenderPixels(dc =>
+                assets.Draw(
+                    dc,
+                    "kris/jump",
+                    Party.MotionFrame(facingTest.AirTick, assets.Frames("kris/jump").Length),
+                    new Point(450, 300),
+                    party.Scale,
+                    true
+                )
+            );
+            facingTest.FallSpeed = 1;
+            facingTest.FacingRight = true;
+            byte[] fallFacingRight = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            facingTest.FacingRight = false;
+            byte[] fallFacingLeft = RenderPixels(dc =>
+                party.DrawPet(dc, facingTest, new Point(450, 300))
+            );
+            byte[] expectedFallFacingRight = RenderPixels(dc =>
+                assets.Draw(
+                    dc,
+                    "kris/fall",
+                    Party.MotionFrame(facingTest.AirTick, assets.Frames("kris/fall").Length),
+                    new Point(450, 300),
+                    party.Scale,
+                    true
+                )
+            );
+            facingTest.FallSpeed = 0;
+            facingTest.FacingRight = true;
             if (
                 !idleFacingRight.SequenceEqual(idleFacingLeft)
                 || actionFacingLeft.SequenceEqual(actionFacingRight)
                 || walkFacingRight.SequenceEqual(walkFacingLeft)
+                || jumpFacingRight.SequenceEqual(jumpFacingLeft)
+                || fallFacingRight.SequenceEqual(fallFacingLeft)
+                || !jumpFacingRight.SequenceEqual(expectedJumpFacingRight)
+                || !fallFacingRight.SequenceEqual(expectedFallFacingRight)
             )
-                throw new Exception("Idle poses should stay fixed while walk/actions face direction");
+                throw new Exception("Sprite orientation did not match animation and facing rules");
 
             foreach (var pet in party.Pets)
             {
@@ -384,7 +433,8 @@ internal static class Verification
                         {
                             "resources decode",
                             "three dispatched action poses",
-                            "idle poses retain orientation while walk/actions face direction",
+                            "idle poses stay fixed while walk, jump, fall, and actions face direction",
+                            "jump and fall sprites flip for rightward travel",
                             "rude buster trail",
                             "eight impact fragments",
                             "near target arc",
@@ -396,6 +446,7 @@ internal static class Verification
                             "held character charge and position frozen",
                             "drag release cancels walking and charged spell",
                             "gravity lands on windows and the taskbar",
+                            "tool and transparent overlay windows do not block platform detection",
                             "landed characters update their walking anchor and can separate",
                             "characters pass each other in about half of encounters",
                             "PCM fall sound and fall-sound latch reset after landing",

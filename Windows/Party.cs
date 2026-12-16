@@ -715,8 +715,10 @@ internal sealed class Party : IDisposable
                     : Math.Min(10, (t - 36) / 2);
             }
         }
-        bool flip =
-            !p.FacingRight && (key == p.Id + "/walk" || actionAnimation);
+        bool airAnimation = key == p.Id + "/jump" || key == p.Id + "/fall";
+        bool flip = airAnimation
+            ? p.FacingRight
+            : !p.FacingRight && (key == p.Id + "/walk" || actionAnimation);
         Assets.Draw(dc, key, f, feet, Scale, flip);
         if (p.Id == "susie" && t >= 0 && t < 35)
             for (int i = 0; i < 6; i++)
