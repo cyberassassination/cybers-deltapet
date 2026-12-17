@@ -14,6 +14,26 @@ namespace DeltaPet;
 
 internal sealed class Party : IDisposable
 {
+    sealed class WindowShake
+    {
+        internal readonly IntPtr Handle;
+        internal int Frame,
+            OffsetX,
+            OffsetY;
+
+        internal WindowShake(IntPtr handle) => Handle = handle;
+    }
+
+    static readonly (int X, int Y)[] WindowShakeOffsets =
+    {
+        (4, 0),
+        (-4, 3),
+        (3, -3),
+        (-2, 2),
+        (1, -1),
+        (0, 0),
+    };
+
     readonly bool testing;
     internal readonly Assets Assets;
     internal readonly Audio Audio;
@@ -22,6 +42,8 @@ internal sealed class Party : IDisposable
     readonly Random random = new();
     readonly DispatcherTimer timer;
     readonly DispatcherTimer gravityTimer;
+    readonly DispatcherTimer shakeTimer;
+    readonly List<WindowShake> windowShakes = new();
     readonly Window overlay;
     readonly Stage stage;
     readonly Forms.NotifyIcon tray;
@@ -114,6 +136,8 @@ internal sealed class Party : IDisposable
         gravityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0 / 60) };
         gravityTimer.Tick += (_, _) => GravityStep();
         gravityTimer.Start();
+        shakeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0 / 60) };
+        shakeTimer.Tick += (_, _) => UpdateWindowShakes();
         PositionBodies();
     }
 
@@ -128,6 +152,7 @@ internal sealed class Party : IDisposable
         pet.AirSpeedX = 0;
         pet.WindowClimbTargetX = null;
         pet.WindowClimbTargetY = null;
+        pet.WindowClimbBounds = null;
         pet.ClimbingWindow = false;
         pet.ClimbingScreen = false;
         pet.Airborne = false;
@@ -142,60 +167,34 @@ internal sealed class Party : IDisposable
         pet.Body = w;
         w.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
         w.SourceInitialized += (_, _) => Native.Style(w, false);
-        Point start = new(),
-            original = new();
-        bool moving = false,
-            pressed = false;
-        DateTime down = default;
         w.MouseLeftButtonDown += (_, e) =>
         {
             CloseChooser();
-            start = Native.Cursor();
-            original = pet.Feet;
-            moving = false;
-            pressed = true;
+            pet.DragStart = pet.DragCursor = Native.Cursor();
+            pet.DragOriginal = pet.Feet;
+            pet.DragMoving = false;
+            pet.DragPressed = true;
             pet.Held = true;
             stage.InvalidateVisual();
-            down = DateTime.UtcNow;
+            pet.DragDown = DateTime.UtcNow;
             w.CaptureMouse();
             e.Handled = true;
         };
-        w.MouseMove += (_, e) =>
+        w.MouseMove += (_, _) =>
         {
-            if (!pressed)
-                return;
-            var delta = Native.Cursor() - start;
-            if (!moving && delta.Length >= 4)
-            {
-                BeginDrag(pet);
-                moving = true;
-            }
-            if (moving)
-            {
-                if (delta.X != 0)
-                    pet.FacingRight = delta.X > 0;
-                if (Rest)
-                {
-                    var desired = FireCenter + (original + delta - pet.Feet);
-                    FireCenter = desired;
-                    Seat();
-                    PositionBodies();
-                }
-                else
-                {
-                    pet.Feet = Clamp(original + delta);
-                    PositionBody(pet);
-                }
-                pet.Home = pet.Feet;
-                stage.InvalidateVisual();
-            }
+            if (pet.DragPressed)
+                pet.DragCursor = Native.Cursor();
         };
         w.MouseLeftButtonUp += (_, e) =>
         {
-            if (!pressed)
+            if (!pet.DragPressed)
                 return;
-            pressed = false;
+            pet.DragCursor = Native.Cursor();
+            UpdateDrag(pet);
+            pet.DragPressed = false;
             pet.Held = false;
+            bool moving = pet.DragMoving;
+            pet.DragMoving = false;
             if (moving)
             {
                 pet.Airborne = true;
@@ -203,20 +202,26 @@ internal sealed class Party : IDisposable
             }
             w.ReleaseMouseCapture();
             stage.InvalidateVisual();
-            if (!moving && (DateTime.UtcNow - down).TotalSeconds < .33)
+            if (!moving && (DateTime.UtcNow - pet.DragDown).TotalSeconds < .33)
                 Attack(pet);
             Save();
             e.Handled = true;
         };
         w.LostMouseCapture += (_, _) =>
         {
-            if (pressed && moving)
+            if (!pet.DragPressed)
+                return;
+            pet.DragCursor = Native.Cursor();
+            UpdateDrag(pet);
+            pet.DragPressed = false;
+            pet.Held = false;
+            bool moving = pet.DragMoving;
+            pet.DragMoving = false;
+            if (moving)
             {
                 pet.Airborne = true;
                 PlayFall(pet);
             }
-            pressed = false;
-            pet.Held = false;
             stage.InvalidateVisual();
         };
         w.MouseRightButtonUp += (_, e) =>
@@ -225,6 +230,38 @@ internal sealed class Party : IDisposable
             e.Handled = true;
         };
         w.Show();
+    }
+
+    void UpdateDrag(Pet pet)
+    {
+        if (!pet.DragPressed)
+            return;
+
+        var delta = pet.DragCursor - pet.DragStart;
+        if (!pet.DragMoving && delta.Length >= 4)
+        {
+            BeginDrag(pet);
+            pet.DragMoving = true;
+        }
+        if (!pet.DragMoving)
+            return;
+
+        if (delta.X != 0)
+            pet.FacingRight = delta.X > 0;
+        if (Rest)
+        {
+            var desired = FireCenter + (pet.DragOriginal + delta - pet.Feet);
+            FireCenter = desired;
+            Seat();
+            PositionBodies();
+        }
+        else
+        {
+            pet.Feet = Clamp(pet.DragOriginal + delta);
+            PositionBody(pet);
+        }
+        pet.Home = pet.Feet;
+        stage.InvalidateVisual();
     }
 
     internal Point Clamp(Point p)
@@ -330,6 +367,7 @@ internal sealed class Party : IDisposable
                 p.AirSpeedX = 0;
                 p.WindowClimbTargetX = null;
                 p.WindowClimbTargetY = null;
+                p.WindowClimbBounds = null;
                 p.ClimbingWindow = false;
                 p.ClimbingScreen = false;
                 p.Airborne = true;
@@ -341,6 +379,11 @@ internal sealed class Party : IDisposable
 
     internal void Attack(Pet p)
     {
+        if (p.ClimbingWindow || p.ClimbingScreen)
+        {
+            WallJump(p, Scale);
+            return;
+        }
         if (Rest)
         {
             Audio.Play("move");
@@ -369,7 +412,7 @@ internal sealed class Party : IDisposable
     internal void Step()
     {
         clock++;
-        if (clock % 6 == 0)
+        if (clock % 6 == 0 || Pets.Any(p => p.ClimbingWindow))
             platforms = Native.Platforms();
         if (clock % 90 == 0)
         {
@@ -382,6 +425,8 @@ internal sealed class Party : IDisposable
         }
         if (Hidden || chooser != null)
             return;
+        foreach (var pet in Pets.Where(p => p.DragPressed))
+            UpdateDrag(pet);
         foreach (var p in Pets.Where(p => p.Enabled && !p.Held))
         {
             p.Tick++;
@@ -415,7 +460,7 @@ internal sealed class Party : IDisposable
                         );
                         Audio.Play("swing");
                     }
-                    if (t >= 63 && !Bolts.Any(b => b.Age < b.Arrival))
+                    if (t >= 63)
                         p.Action = -1;
                 }
                 else
@@ -480,11 +525,62 @@ internal sealed class Party : IDisposable
         {
             b.Age++;
             if (b.Age == b.Arrival)
+            {
                 Audio.Play("hit");
+                var impact = b.Path[^1].P;
+                var target = Native.WindowAt(impact);
+                if (target != IntPtr.Zero)
+                {
+                    StartWindowShake(target);
+                    Native.SimulateClick(impact);
+                }
+            }
         }
         Bolts.RemoveAll(b => b.Finished);
         PositionBodies();
         stage.InvalidateVisual();
+    }
+
+    void StartWindowShake(IntPtr handle)
+    {
+        var shake = windowShakes.FirstOrDefault(s => s.Handle == handle);
+        if (shake == null)
+        {
+            shake = new WindowShake(handle);
+            windowShakes.Add(shake);
+        }
+        shake.Frame = 0;
+        if (!shakeTimer.IsEnabled)
+            shakeTimer.Start();
+    }
+
+    void UpdateWindowShakes()
+    {
+        for (int i = windowShakes.Count - 1; i >= 0; i--)
+        {
+            var shake = windowShakes[i];
+            var next = WindowShakeOffsets[shake.Frame++];
+            if (
+                !Native.OffsetWindow(
+                    shake.Handle,
+                    next.X - shake.OffsetX,
+                    next.Y - shake.OffsetY
+                )
+            )
+            {
+                if (shake.OffsetX != 0 || shake.OffsetY != 0)
+                    Native.OffsetWindow(shake.Handle, -shake.OffsetX, -shake.OffsetY);
+                windowShakes.RemoveAt(i);
+                continue;
+            }
+
+            shake.OffsetX = next.X;
+            shake.OffsetY = next.Y;
+            if (shake.Frame == WindowShakeOffsets.Length)
+                windowShakes.RemoveAt(i);
+        }
+        if (windowShakes.Count == 0)
+            shakeTimer.Stop();
     }
 
     void GravityStep()
@@ -548,6 +644,21 @@ internal sealed class Party : IDisposable
 
     internal static void ApplyGravity(Pet pet, IReadOnlyList<Rect> platforms, double scale)
     {
+        if (
+            pet.ClimbingWindow
+            && pet.WindowClimbBounds is Rect climbingBounds
+            && !platforms.Contains(climbingBounds)
+        )
+        {
+            pet.ClimbingWindow = false;
+            pet.WindowClimbBounds = null;
+            pet.WindowClimbTargetX = null;
+            pet.WindowClimbTargetY = null;
+            pet.FallSpeed = 0;
+            pet.AirSpeedX = 0;
+            pet.Airborne = true;
+        }
+
         if (pet.ClimbingWindow || pet.ClimbingScreen)
         {
             double climbNextX = pet.Feet.X,
@@ -560,19 +671,13 @@ internal sealed class Party : IDisposable
             }
             else if (pet.ClimbingScreen)
             {
-                pet.ClimbingScreen = false;
-                pet.WindowClimbTargetY = null;
-                pet.FacingRight = !pet.FacingRight;
-                pet.FallSpeed = -3.2 * scale;
-                pet.AirSpeedX = (pet.FacingRight ? 1 : -1) * 1.35 * scale;
-                pet.Airborne = true;
-                pet.FallSoundPlayed = false;
-                pet.AirTick = 0;
+                WallJump(pet, scale);
             }
             else if (pet.ClimbingWindow && pet.WindowClimbTargetX is double climbLandingX)
             {
                 double direction = Math.Sign(climbLandingX - pet.Feet.X);
                 pet.ClimbingWindow = false;
+                pet.WindowClimbBounds = null;
                 pet.WindowClimbTargetY = null;
                 pet.FallSpeed = -3.2 * scale;
                 pet.AirSpeedX = direction * 1.35 * scale;
@@ -598,6 +703,7 @@ internal sealed class Party : IDisposable
                 pet.FallSpeed = 0;
                 pet.WindowClimbTargetX = null;
                 pet.WindowClimbTargetY = null;
+                pet.WindowClimbBounds = null;
                 pet.ClimbingWindow = false;
                 pet.ClimbingScreen = false;
                 pet.Airborne = false;
@@ -639,6 +745,7 @@ internal sealed class Party : IDisposable
             pet.AirSpeedX = 0;
             pet.WindowClimbTargetX = null;
             pet.WindowClimbTargetY = null;
+            pet.WindowClimbBounds = null;
             pet.ClimbingWindow = false;
             pet.Airborne = false;
             pet.FallSoundPlayed = false;
@@ -737,6 +844,27 @@ internal sealed class Party : IDisposable
         return false;
     }
 
+    internal static bool WallJump(Pet pet, double scale)
+    {
+        if (!pet.ClimbingWindow && !pet.ClimbingScreen)
+            return false;
+
+        pet.Action = -1;
+        pet.ClimbingWindow = false;
+        pet.ClimbingScreen = false;
+        pet.WindowClimbBounds = null;
+        pet.WindowClimbTargetX = null;
+        pet.WindowClimbTargetY = null;
+        pet.FacingRight = !pet.FacingRight;
+        pet.FallSpeed = -3.2 * scale;
+        pet.AirSpeedX = (pet.FacingRight ? 1 : -1) * 1.35 * scale;
+        pet.Airborne = true;
+        pet.FallSoundPlayed = false;
+        pet.AirTick = 0;
+        pet.WalkLeft = 0;
+        return true;
+    }
+
     internal static bool TryStartWindowClimb(
         Pet pet,
         Point from,
@@ -780,7 +908,8 @@ internal sealed class Party : IDisposable
             pet.FallSpeed = 0;
             pet.AirSpeedX = 0;
             pet.WindowClimbTargetX = targetX;
-            pet.WindowClimbTargetY = window.Top + 8 * scale;
+            pet.WindowClimbTargetY = window.Top + 18 * scale;
+            pet.WindowClimbBounds = window;
             pet.Feet = new Point(
                 direction > 0 ? window.Left - halfWidth : window.Right + halfWidth,
                 pet.Feet.Y
@@ -788,6 +917,7 @@ internal sealed class Party : IDisposable
             pet.Airborne = true;
             pet.ClimbingWindow = true;
             pet.ClimbingScreen = false;
+            pet.Action = -1;
             pet.FallSoundPlayed = false;
             pet.AirTick = 0;
             pet.WalkLeft = 0;
@@ -833,8 +963,10 @@ internal sealed class Party : IDisposable
         pet.AirSpeedX = 0;
         pet.WindowClimbTargetX = null;
         pet.WindowClimbTargetY = null;
+        pet.WindowClimbBounds = null;
         pet.ClimbingWindow = false;
         pet.ClimbingScreen = true;
+        pet.Action = -1;
         pet.WindowClimbTargetY = screen.Top + 43 * scale;
         pet.Airborne = true;
         pet.FallSoundPlayed = false;
@@ -946,12 +1078,7 @@ internal sealed class Party : IDisposable
                     : Math.Min(10, (t - 36) / 2);
             }
         }
-        bool jumpAnimation = key == p.Id + "/jump";
-        bool fallAnimation = key == p.Id + "/fall";
-        bool flip = jumpAnimation || fallAnimation
-            ? !p.FacingRight
-            : !p.FacingRight
-                && (key == p.Id + "/walk" || key == p.Id + "/climb" || actionAnimation);
+        bool flip = ShouldFlipSprite(p, key, actionAnimation, Rest);
         Assets.Draw(dc, key, f, feet, Scale, flip);
         if (p.Id == "susie" && t >= 0 && t < 35)
             for (int i = 0; i < 6; i++)
@@ -999,6 +1126,28 @@ internal sealed class Party : IDisposable
     internal static int MotionFrame(int ticks, int frameCount) =>
         (ticks / 5) % frameCount;
 
+    internal static bool ShouldFlipSprite(
+        Pet pet,
+        string key,
+        bool actionAnimation,
+        bool resting
+    )
+    {
+        if (
+            resting
+            && pet.Id == "susie"
+            && key is "susie/sit" or "susie/glance"
+        )
+            return true;
+
+        bool jumpAnimation = key == pet.Id + "/jump",
+            fallAnimation = key == pet.Id + "/fall";
+        return jumpAnimation || fallAnimation
+            ? !pet.FacingRight
+            : !pet.FacingRight
+                && (key == pet.Id + "/walk" || key == pet.Id + "/climb" || actionAnimation);
+    }
+
     internal void ToggleRest()
     {
         Rest = !Rest;
@@ -1010,6 +1159,7 @@ internal sealed class Party : IDisposable
             p.AirSpeedX = 0;
             p.WindowClimbTargetX = null;
             p.WindowClimbTargetY = null;
+            p.WindowClimbBounds = null;
             p.ClimbingWindow = false;
             p.ClimbingScreen = false;
             p.Airborne = !Rest;
@@ -1525,6 +1675,11 @@ internal sealed class Party : IDisposable
         Save();
         timer.Stop();
         gravityTimer.Stop();
+        shakeTimer.Stop();
+        foreach (var shake in windowShakes)
+            if (shake.OffsetX != 0 || shake.OffsetY != 0)
+                Native.OffsetWindow(shake.Handle, -shake.OffsetX, -shake.OffsetY);
+        windowShakes.Clear();
         Audio.Dispose();
         tray.Dispose();
         CloseChooser();

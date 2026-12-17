@@ -71,7 +71,16 @@ internal static class Verification
                 || assets.Frames("susie/climb")[0].Image.PixelWidth != 40
             )
                 throw new Exception("Climb animation frames or missing-sprite fallbacks are incorrect");
+            var campSusie = new Pet("susie", new Point());
+            if (
+                !Party.ShouldFlipSprite(campSusie, "susie/sit", false, true)
+                || !Party.ShouldFlipSprite(campSusie, "susie/glance", false, true)
+                || Party.ShouldFlipSprite(campSusie, "susie/sit", false, false)
+                || Party.ShouldFlipSprite(campSusie, "susie/walk", false, true)
+            )
+                throw new Exception("Susie campfire poses did not face inward");
             var climbPet = new Pet("kris", new Point(75, 200));
+            climbPet.Action = 12;
             var climbWindow = new[] { new Rect(100, 100, 100, 200) };
             if (
                 !Party.TryStartWindowClimb(
@@ -84,11 +93,33 @@ internal static class Verification
                 || climbPet.FallSpeed != 0
                 || climbPet.AirSpeedX != 0
                 || climbPet.WindowClimbTargetX is null
-                || climbPet.WindowClimbTargetY != 116
+                || climbPet.WindowClimbTargetY != 136
                 || !climbPet.ClimbingWindow
+                || climbPet.Action != -1
                 || climbPet.Feet.X != 76
             )
                 throw new Exception("Character did not start climbing a window side");
+            var movedWindowPet = new Pet("kris", new Point(75, 200));
+            if (
+                !Party.TryStartWindowClimb(
+                    movedWindowPet,
+                    movedWindowPet.Feet,
+                    new Point(77, 200),
+                    climbWindow,
+                    2
+                )
+            )
+                throw new Exception("Character did not start the moving-window regression climb");
+            Party.ApplyGravity(movedWindowPet, new[] { new Rect(102, 100, 100, 200) }, 2);
+            if (
+                movedWindowPet.ClimbingWindow
+                || movedWindowPet.WindowClimbBounds.HasValue
+                || movedWindowPet.WindowClimbTargetY.HasValue
+                || !movedWindowPet.Airborne
+                || movedWindowPet.FallSpeed <= 0
+            )
+                throw new Exception("Character kept climbing after its window moved");
+
             Party.ApplyGravity(climbPet, climbWindow, 2);
             if (
                 climbPet.Feet.X != 76
@@ -99,23 +130,23 @@ internal static class Verification
                 throw new Exception("Window climb did not move vertically along its outer edge");
             double climbStartY = climbPet.Feet.Y;
             bool climbedVertically = false,
-                startedWindowTopJump = false,
+                startedJumpNearWindowTop = false,
                 jumpedOntoWindowTop = false;
             for (int i = 0; i < 180 && climbPet.Airborne; i++)
             {
                 double previousY = climbPet.Feet.Y;
                 Party.ApplyGravity(climbPet, climbWindow, 2);
-                if (climbPet.ClimbingWindow && climbPet.Feet.Y < 116)
-                    throw new Exception("Character climbed past the window-top jump point");
-                if (previousY > 116 && climbPet.Feet.X != 76)
+                if (climbPet.ClimbingWindow && climbPet.Feet.X != 76)
                     throw new Exception("Character slid into the window before reaching its top");
+                if (climbPet.ClimbingWindow && climbPet.Feet.Y < 136)
+                    throw new Exception("Character climbed past the window-top jump point");
                 if (
                     !climbPet.ClimbingWindow
                     && climbPet.Airborne
                     && climbPet.FallSpeed < 0
-                    && climbPet.Feet.Y == 116
+                    && climbPet.Feet.Y == 136
                 )
-                    startedWindowTopJump = true;
+                    startedJumpNearWindowTop = true;
                 if (
                     !climbPet.ClimbingWindow
                     && climbPet.Airborne
@@ -139,7 +170,7 @@ internal static class Verification
                 || climbPet.ClimbingWindow
                 || climbStartY <= climbPet.Feet.Y
                 || !climbedVertically
-                || !startedWindowTopJump
+                || !startedJumpNearWindowTop
                 || !jumpedOntoWindowTop
             )
                 throw new Exception("Window climb did not jump from its edge onto the top");
@@ -155,23 +186,47 @@ internal static class Verification
                 || rightClimbPet.FallSpeed != 0
                 || rightClimbPet.AirSpeedX != 0
                 || !rightClimbPet.ClimbingWindow
+                || rightClimbPet.WindowClimbTargetY != 136
                 || rightClimbPet.Feet.X != 224
             )
                 throw new Exception("Character did not start climbing the opposite window side");
-            bool rightStartedWindowTopJump = false,
+            var movedRightWindowPet = new Pet("kris", new Point(225, 200));
+            if (
+                !Party.TryStartWindowClimb(
+                    movedRightWindowPet,
+                    movedRightWindowPet.Feet,
+                    new Point(223, 200),
+                    climbWindow,
+                    2
+                )
+            )
+                throw new Exception("Character did not start the opposite moving-window regression climb");
+            Party.ApplyGravity(movedRightWindowPet, new[] { new Rect(100, 100, 102, 200) }, 2);
+            if (
+                movedRightWindowPet.ClimbingWindow
+                || movedRightWindowPet.WindowClimbBounds.HasValue
+                || !movedRightWindowPet.Airborne
+                || movedRightWindowPet.FallSpeed <= 0
+            )
+                throw new Exception("Character kept climbing after the window moved from the opposite side");
+
+            bool rightStartedJumpNearWindowTop = false,
                 rightJumpedOntoWindowTop = false;
             for (int i = 0; i < 180 && rightClimbPet.Airborne; i++)
             {
                 Party.ApplyGravity(rightClimbPet, climbWindow, 2);
-                if (rightClimbPet.ClimbingWindow && rightClimbPet.Feet.Y < 116)
+                if (
+                    rightClimbPet.ClimbingWindow
+                    && rightClimbPet.Feet.Y < 136
+                )
                     throw new Exception("Character climbed past the opposite window-top jump point");
                 if (
                     !rightClimbPet.ClimbingWindow
                     && rightClimbPet.Airborne
                     && rightClimbPet.FallSpeed < 0
-                    && rightClimbPet.Feet.Y == 116
+                    && rightClimbPet.Feet.Y == 136
                 )
-                    rightStartedWindowTopJump = true;
+                    rightStartedJumpNearWindowTop = true;
                 if (
                     !rightClimbPet.ClimbingWindow
                     && rightClimbPet.Airborne
@@ -183,12 +238,13 @@ internal static class Verification
             if (
                 rightClimbPet.Feet.Y != 100
                 || rightClimbPet.Airborne
-                || !rightStartedWindowTopJump
+                || !rightStartedJumpNearWindowTop
                 || !rightJumpedOntoWindowTop
             )
                 throw new Exception("Climb from the opposite window side did not land on top");
 
             var wallJumpPet = new Pet("kris", new Point(30, 300));
+            wallJumpPet.Action = 14;
             if (
                 !Party.TryStartScreenClimb(
                     wallJumpPet,
@@ -200,6 +256,7 @@ internal static class Verification
                 )
                 || wallJumpPet.FallSpeed != 0
                 || wallJumpPet.AirSpeedX != 0
+                || wallJumpPet.Action != -1
                 || !wallJumpPet.ClimbingScreen
                 || wallJumpPet.FacingRight
             )
@@ -317,6 +374,46 @@ internal static class Verification
             party.Paused = true;
             if (party.Pets.Count(p => p.Body.IsVisible) != 3)
                 throw new Exception("Companion windows not visible");
+            var clickedWindowClimber = new Pet("kris", new Point(80, 200))
+            {
+                Action = 15,
+                Airborne = true,
+                ClimbingWindow = true,
+                FacingRight = true,
+                WindowClimbBounds = new Rect(100, 100, 100, 200),
+                WindowClimbTargetX = 124,
+                WindowClimbTargetY = 136,
+            };
+            party.Attack(clickedWindowClimber);
+            if (
+                clickedWindowClimber.Action != -1
+                || clickedWindowClimber.ClimbingWindow
+                || clickedWindowClimber.ClimbingScreen
+                || !clickedWindowClimber.Airborne
+                || clickedWindowClimber.FallSpeed >= 0
+                || clickedWindowClimber.AirSpeedX >= 0
+                || clickedWindowClimber.FacingRight
+                || clickedWindowClimber.WindowClimbBounds.HasValue
+                || clickedWindowClimber.WindowClimbTargetX.HasValue
+                || clickedWindowClimber.WindowClimbTargetY.HasValue
+            )
+                throw new Exception("Clicking a window climber did not wall-jump away");
+            var clickedScreenClimber = new Pet("kris", new Point(30, 200))
+            {
+                Airborne = true,
+                ClimbingScreen = true,
+                FacingRight = false,
+                WindowClimbTargetY = 86,
+            };
+            party.Attack(clickedScreenClimber);
+            if (
+                clickedScreenClimber.ClimbingScreen
+                || !clickedScreenClimber.Airborne
+                || clickedScreenClimber.FallSpeed >= 0
+                || clickedScreenClimber.AirSpeedX <= 0
+                || !clickedScreenClimber.FacingRight
+            )
+                throw new Exception("Clicking a screen climber did not wall-jump inward");
             void Capture(string name, Action<DrawingContext> paint)
             {
                 var visual = new DrawingVisual();
@@ -479,6 +576,24 @@ internal static class Verification
             var near = new Bolt(new Point(200, 200), new Point(205, 200), 2, -1);
             if (near.Path.Max(p => (p.P - new Point(200, 200)).Length) < 40)
                 throw new Exception("Near target arc absent");
+            var susie = party.Pets.First(p => p.Id == "susie");
+            var independentProjectile = new Bolt(new Point(100, 250), new Point(700, 180), 2, 1);
+            party.Bolts.Add(independentProjectile);
+            susie.Held = false;
+            susie.Action = 62;
+            party.Step();
+            if (
+                susie.Action != -1
+                || independentProjectile.Age == 0
+                || !party.Bolts.Contains(independentProjectile)
+            )
+                throw new Exception("Susie's action waited for its projectile to finish");
+            party.Attack(susie);
+            if (susie.Action != 0 || !party.Bolts.Contains(independentProjectile))
+                throw new Exception("Susie could not act while her projectile was in flight");
+            susie.Action = -1;
+            party.Bolts.Remove(independentProjectile);
+
             party.Audio.Muted = false;
             party.Audio.SfxVolume = .3;
             if (Math.Abs(party.Audio.SfxVolume - .3) > .001)
@@ -508,8 +623,22 @@ internal static class Verification
             )
                 throw new Exception("Dragging one character interrupted the other characters");
             held.WalkLeft = 12;
-            party.BeginDrag(held);
+            int dragCompanionTick = companion.Tick;
+            held.DragStart = held.DragOriginal = held.Feet;
+            held.DragCursor = held.Feet + new Vector(20, 0);
+            held.DragPressed = true;
+            var expectedDraggedPosition = party.Clamp(held.Feet + new Vector(20, 0));
+            party.Step();
+            if (
+                !held.DragMoving
+                || held.Feet != expectedDraggedPosition
+                || companion.Tick <= dragCompanionTick
+            )
+                throw new Exception("Drag updates were not coalesced without stalling companions");
+            held.DragPressed = false;
+            held.DragMoving = false;
             held.Held = false;
+            held.Airborne = true;
             for (int i = 0; i < 30; i++)
                 party.Step();
             if (held.Action != -1 || held.WalkLeft != 0 || party.Bolts.Count != 0)

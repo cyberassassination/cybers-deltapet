@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -282,6 +283,10 @@ internal sealed class Pet
     internal int Tick,
         Wait = 50,
         Action = -1;
+    internal Point DragStart,
+        DragOriginal,
+        DragCursor;
+    internal DateTime DragDown;
     internal double WalkLeft;
     internal double FallSpeed,
         AirSpeedX;
@@ -293,7 +298,10 @@ internal sealed class Pet
         Airborne,
         FallSoundPlayed,
         ClimbingWindow,
-        ClimbingScreen;
+        ClimbingScreen,
+        DragMoving,
+        DragPressed;
+    internal Rect? WindowClimbBounds;
     internal double? WindowClimbTargetX;
     internal double? WindowClimbTargetY;
     internal int AirTick;
@@ -445,7 +453,7 @@ internal static class Native
 
     delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool GetCursorPos(out NativePoint p);
 
     [DllImport("user32.dll")]
@@ -479,8 +487,25 @@ internal static class Native
     [DllImport("user32.dll")]
     static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetWindowPos(
+        IntPtr hwnd,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags
+    );
 
     [DllImport("user32.dll")]
     internal static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -507,6 +532,31 @@ internal static class Native
             Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input
+    {
+        public uint Type;
+        public InputUnion Data;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputUnion
+    {
+        [FieldOffset(0)]
+        public MouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput
+    {
+        public int Dx,
+            Dy;
+        public uint MouseData,
+            Flags,
+            Time;
+        public UIntPtr ExtraInfo;
+    }
+
     internal static double Dpi => GetDpiForSystem() / 96.0;
 
     internal static Point Cursor()
@@ -519,6 +569,160 @@ internal static class Native
     {
         var h = new WindowInteropHelper(w).Handle;
         SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x80 | 0x08000000 | (passive ? 0x20 : 0));
+    }
+
+    internal static IntPtr WindowAt(Point point)
+    {
+        double x = point.X * Dpi,
+            y = point.Y * Dpi;
+        IntPtr target = IntPtr.Zero;
+        EnumWindows(
+            (hwnd, _) =>
+            {
+                if (IsInvisible(hwnd))
+                    return true;
+
+                GetWindowThreadProcessId(hwnd, out uint processId);
+                if (processId == Environment.ProcessId)
+                    return true;
+
+                int extendedStyle = GetWindowLong(hwnd, -20);
+                if (IsOverlayWindowStyle(extendedStyle))
+                    return true;
+
+                var name = new StringBuilder(128);
+                GetClassName(hwnd, name, name.Capacity);
+                if (
+                    name.ToString()
+                    is "Progman"
+                        or "WorkerW"
+                        or "Windows.UI.Core.CoreWindow"
+                        or "Shell_TrayWnd"
+                        or "Shell_SecondaryTrayWnd"
+                )
+                    return true;
+
+                if (
+                    GetWindowRect(hwnd, out var rect)
+                    && x >= rect.Left
+                    && x < rect.Right
+                    && y >= rect.Top
+                    && y < rect.Bottom
+                )
+                {
+                    target = hwnd;
+                    return false;
+                }
+                return true;
+            },
+            IntPtr.Zero
+        );
+        return target;
+    }
+
+    internal static bool SimulateClick(Point point)
+    {
+        if (!GetCursorPos(out var previous))
+        {
+            Trace.TraceError("Could not read the cursor position before projectile click.");
+            return false;
+        }
+
+        int x = (int)Math.Round(point.X * Dpi),
+            y = (int)Math.Round(point.Y * Dpi);
+        if (!SetCursorPos(x, y))
+        {
+            Trace.TraceError(
+                "Could not move the cursor to projectile impact: "
+                    + Marshal.GetLastWin32Error()
+            );
+            return false;
+        }
+
+        const uint mouseInput = 0,
+            leftDown = 0x0002,
+            leftUp = 0x0004;
+        var inputs = new[]
+        {
+            new Input
+            {
+                Type = mouseInput,
+                Data = new InputUnion { Mouse = new MouseInput { Flags = leftDown } },
+            },
+            new Input
+            {
+                Type = mouseInput,
+                Data = new InputUnion { Mouse = new MouseInput { Flags = leftUp } },
+            },
+        };
+        try
+        {
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+            if (sent != inputs.Length)
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (sent == 1)
+                {
+                    uint released = SendInput(
+                        1,
+                        new[]
+                        {
+                            new Input
+                            {
+                                Type = mouseInput,
+                                Data = new InputUnion { Mouse = new MouseInput { Flags = leftUp } },
+                            },
+                        },
+                        Marshal.SizeOf<Input>()
+                    );
+                    if (released != 1)
+                        Trace.TraceError(
+                            "Could not release the simulated mouse button: "
+                                + Marshal.GetLastWin32Error()
+                        );
+                }
+                Trace.TraceError(
+                    "Could not complete projectile click: " + error
+                );
+                return false;
+            }
+            return true;
+        }
+        finally
+        {
+            if (!SetCursorPos(previous.X, previous.Y))
+                Trace.TraceError(
+                    "Could not restore the cursor after projectile click: "
+                        + Marshal.GetLastWin32Error()
+                );
+        }
+    }
+
+    internal static bool OffsetWindow(IntPtr hwnd, int dx, int dy)
+    {
+        const uint noSize = 0x0001,
+            noZOrder = 0x0004,
+            noActivate = 0x0010;
+        if (
+            !GetWindowRect(hwnd, out var rect)
+            || !SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                rect.Left + dx,
+                rect.Top + dy,
+                0,
+                0,
+                noSize | noZOrder | noActivate
+            )
+        )
+        {
+            Trace.TraceError(
+                "Could not shake the projectile's target window: "
+                    + Marshal.GetLastWin32Error()
+            );
+            return false;
+        }
+        return true;
     }
 
     internal static Display[] Displays() =>
