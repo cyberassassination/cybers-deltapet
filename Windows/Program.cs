@@ -282,7 +282,9 @@ internal sealed class Pet
         Before;
     internal int Tick,
         Wait = 50,
-        Action = -1;
+        Action = -1,
+        BumpBlushTicks;
+    internal bool KrisAct2;
     internal Point DragStart,
         DragOriginal,
         DragCursor;

@@ -71,6 +71,8 @@ internal static class Verification
                 || assets.Frames("susie/climb")[0].Image.PixelWidth != 40
             )
                 throw new Exception("Climb animation frames or missing-sprite fallbacks are incorrect");
+            if (assets.Frames("kris/act2").Length != 2)
+                throw new Exception("Kris act2 animation must have two frames");
             var campSusie = new Pet("susie", new Point());
             if (
                 !Party.ShouldFlipSprite(campSusie, "susie/sit", false, true)
@@ -79,6 +81,47 @@ internal static class Verification
                 || Party.ShouldFlipSprite(campSusie, "susie/walk", false, true)
             )
                 throw new Exception("Susie campfire poses did not face inward");
+            var bumpingRalsei = new Pet("ralsei", new Point(100, 100))
+            {
+                Action = 15,
+                WalkLeft = 20,
+                Wait = 50,
+            };
+            var bumpingKris = new Pet("kris", new Point(122, 100));
+            bumpingRalsei.CollisionPartner = bumpingKris;
+            bumpingKris.CollisionPartner = bumpingRalsei;
+            bumpingRalsei.PassCollision = bumpingKris.PassCollision = false;
+            if (
+                !Party.BlockedByPet(
+                    bumpingRalsei,
+                    new Point(110, 100),
+                    new[] { bumpingRalsei, bumpingKris },
+                    1,
+                    new Random(1)
+                )
+                || bumpingRalsei.Action != -1
+                || bumpingRalsei.WalkLeft != 0
+                || bumpingRalsei.Wait != 0
+                || bumpingRalsei.BumpBlushTicks != 30
+            )
+                throw new Exception("Ralsei did not blush after bumping into Kris");
+
+            var passingRalsei = new Pet("ralsei", new Point(100, 100));
+            var passingKris = new Pet("kris", new Point(122, 100));
+            passingRalsei.CollisionPartner = passingKris;
+            passingKris.CollisionPartner = passingRalsei;
+            passingRalsei.PassCollision = passingKris.PassCollision = true;
+            if (
+                Party.BlockedByPet(
+                    passingRalsei,
+                    new Point(110, 100),
+                    new[] { passingRalsei, passingKris },
+                    1,
+                    new Random(1)
+                )
+                || passingRalsei.BumpBlushTicks != 0
+            )
+                throw new Exception("Ralsei blushed when passing through Kris");
             var climbPet = new Pet("kris", new Point(75, 200));
             climbPet.Action = 12;
             var climbWindow = new[] { new Rect(100, 100, 100, 200) };
@@ -441,6 +484,85 @@ internal static class Verification
                 bitmap.CopyPixels(pixels, 900 * 4, 0);
                 return pixels;
             }
+            var krisAct2Test = new Pet("kris", new Point(450, 300))
+            {
+                Action = 0,
+                KrisAct2 = true,
+            };
+            byte[] RenderKrisAct2Frame(int frame) =>
+                RenderPixels(dc =>
+                    assets.Draw(
+                        dc,
+                        "kris/act2",
+                        frame,
+                        new Point(450, 300),
+                        party.Scale,
+                        Party.ShouldFlipSprite(krisAct2Test, "kris/act2", true, false)
+                    )
+                );
+            byte[] krisAct2FirstFrame = RenderKrisAct2Frame(0);
+            byte[] krisAct2SecondFrame = RenderKrisAct2Frame(1);
+            krisAct2Test.FacingRight = true;
+            bool krisAct2FacingRightFlip = Party.ShouldFlipSprite(
+                krisAct2Test,
+                "kris/act2",
+                true,
+                false
+            );
+            krisAct2Test.FacingRight = false;
+            bool krisAct2FacingLeftFlip = Party.ShouldFlipSprite(
+                krisAct2Test,
+                "kris/act2",
+                true,
+                false
+            );
+            if (krisAct2FacingRightFlip || krisAct2FacingLeftFlip)
+                throw new Exception("Kris act2 animation flipped with his facing direction");
+            foreach (var (tick, expected) in new[]
+            {
+                (0, krisAct2FirstFrame),
+                (29, krisAct2FirstFrame),
+                (30, krisAct2SecondFrame),
+                (119, krisAct2SecondFrame),
+            })
+            {
+                krisAct2Test.Action = tick;
+                byte[] renderedAct2 = RenderPixels(dc =>
+                    party.DrawPet(dc, krisAct2Test, new Point(450, 300))
+                );
+                if (!renderedAct2.SequenceEqual(expected))
+                    throw new Exception($"Kris act2 frame was incorrect at tick {tick}");
+            }
+            var blushTest = party.Pets.First(p => p.Id == "ralsei");
+            blushTest.Action = -1;
+            blushTest.WalkLeft = 0;
+            blushTest.FallSpeed = 0;
+            blushTest.AirSpeedX = 0;
+            blushTest.BumpBlushTicks = 30;
+            party.Attack(blushTest);
+            if (blushTest.Action != -1)
+                throw new Exception("Ralsei acted during the bump blush");
+            byte[] bumpBlush = RenderPixels(dc =>
+                party.DrawPet(dc, blushTest, new Point(450, 300))
+            );
+            byte[] firstBlushFrame = RenderPixels(dc =>
+                assets.Draw(dc, "ralsei/blush", 0, new Point(450, 300), party.Scale, false)
+            );
+            if (!bumpBlush.SequenceEqual(firstBlushFrame))
+                throw new Exception("Ralsei bump blush did not use only its first animation frame");
+            for (int i = 0; i < 29; i++)
+                party.Step();
+            if (blushTest.BumpBlushTicks != 1)
+                throw new Exception("Ralsei bump blush did not last one second");
+            party.Step();
+            if (blushTest.BumpBlushTicks != 0)
+                throw new Exception("Ralsei did not return to normal after one second");
+            byte[] ralseiNormal = RenderPixels(dc =>
+                party.DrawPet(dc, blushTest, new Point(450, 300))
+            );
+            if (ralseiNormal.SequenceEqual(firstBlushFrame))
+                throw new Exception("Ralsei remained blushing after the timer ended");
+
             var facingTest = party.Pets.First(p => p.Id == "kris");
             facingTest.FacingRight = true;
             byte[] idleFacingRight = RenderPixels(dc =>

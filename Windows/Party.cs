@@ -14,6 +14,11 @@ namespace DeltaPet;
 
 internal sealed class Party : IDisposable
 {
+    const int BumpBlushDurationTicks = 30;
+    const double WalkSpeedMultiplier = 1.3;
+    const int KrisAct2FirstFrameTicks = 30;
+    const int KrisAct2DurationTicks = 120;
+
     sealed class WindowShake
     {
         internal readonly IntPtr Handle;
@@ -384,6 +389,8 @@ internal sealed class Party : IDisposable
             WallJump(p, Scale);
             return;
         }
+        if (p.BumpBlushTicks > 0)
+            return;
         if (Rest)
         {
             Audio.Play("move");
@@ -391,6 +398,7 @@ internal sealed class Party : IDisposable
         }
         if (p.Action >= 0)
             return;
+        p.KrisAct2 = p.Id == "kris" && random.Next(10) < 4;
         p.Action = 0;
         UpdateActionFacing(p, Native.Cursor());
         p.WalkLeft = 0;
@@ -425,6 +433,8 @@ internal sealed class Party : IDisposable
         }
         if (Hidden || chooser != null)
             return;
+        foreach (var pet in Pets.Where(p => p.BumpBlushTicks > 0))
+            pet.BumpBlushTicks--;
         foreach (var pet in Pets.Where(p => p.DragPressed))
             UpdateDrag(pet);
         foreach (var p in Pets.Where(p => p.Enabled && !p.Held))
@@ -432,6 +442,8 @@ internal sealed class Party : IDisposable
             p.Tick++;
             if (p.FallSpeed != 0 || p.AirSpeedX != 0)
                 p.AirTick = p.AirTick == int.MaxValue ? 0 : p.AirTick + 1;
+            if (p.BumpBlushTicks > 0)
+                continue;
             if (p.Action >= 0)
             {
                 UpdateActionFacing(p, Native.Cursor());
@@ -439,10 +451,21 @@ internal sealed class Party : IDisposable
                 int t = p.Action;
                 if (p.Id == "kris")
                 {
-                    if (t == 3)
-                        Audio.Play("sword");
-                    if (t >= 20)
-                        p.Action = -1;
+                    if (p.KrisAct2)
+                    {
+                        if (t >= KrisAct2DurationTicks)
+                        {
+                            p.Action = -1;
+                            p.KrisAct2 = false;
+                        }
+                    }
+                    else
+                    {
+                        if (t == 3)
+                            Audio.Play("sword");
+                        if (t >= 20)
+                            p.Action = -1;
+                    }
                 }
                 else if (p.Id == "susie")
                 {
@@ -485,7 +508,7 @@ internal sealed class Party : IDisposable
                     p.WalkLeft = random.Next(36, 112) * Scale;
                 }
                 var d = p.FacingRight ? new Vector(1, 0) : new Vector(-1, 0);
-                var next = Clamp(p.Feet + d * .83 * Scale);
+                var next = Clamp(p.Feet + d * .83 * WalkSpeedMultiplier * Scale);
                 if (p.FallSpeed >= 0)
                 {
                     double walkLanding = LandingY(p, p.Feet, next, platforms, Scale);
@@ -782,9 +805,32 @@ internal sealed class Party : IDisposable
                 && Math.Abs(other.Feet.X - next.X) < distanceX
                 && !PassEachOther(pet, other, random)
             )
+            {
+                StartBumpBlush(pet, other);
                 return true;
+            }
         }
         return false;
+    }
+
+    static void StartBumpBlush(Pet pet, Pet other)
+    {
+        Pet? ralsei =
+            pet.Id == "ralsei" && other.Id == "kris" ? pet
+            : other.Id == "ralsei" && pet.Id == "kris" ? other
+            : null;
+        if (
+            ralsei == null
+            || ralsei.Held
+            || ralsei.ClimbingWindow
+            || ralsei.ClimbingScreen
+        )
+            return;
+
+        ralsei.Action = -1;
+        ralsei.WalkLeft = 0;
+        ralsei.Wait = 0;
+        ralsei.BumpBlushTicks = BumpBlushDurationTicks;
     }
 
     internal static bool PassEachOther(Pet pet, Pet other, Random random)
@@ -1022,6 +1068,11 @@ internal sealed class Party : IDisposable
             key = p.Id + "/grabbed";
             f = 0;
         }
+        else if (p.BumpBlushTicks > 0)
+        {
+            key = "ralsei/blush";
+            f = 0;
+        }
         else if (p.ClimbingWindow || p.ClimbingScreen)
         {
             key = p.Id + "/climb";
@@ -1055,8 +1106,16 @@ internal sealed class Party : IDisposable
             actionAnimation = true;
             if (p.Id == "kris")
             {
-                key = t < 3 ? "kris/ready" : "kris/swing";
-                f = t < 3 ? 0 : Math.Min(6, (t - 3) / 2);
+                if (p.KrisAct2)
+                {
+                    key = "kris/act2";
+                    f = t < KrisAct2FirstFrameTicks ? 0 : 1;
+                }
+                else
+                {
+                    key = t < 3 ? "kris/ready" : "kris/swing";
+                    f = t < 3 ? 0 : Math.Min(6, (t - 3) / 2);
+                }
             }
             else if (p.Id == "susie")
             {
@@ -1133,6 +1192,9 @@ internal sealed class Party : IDisposable
         bool resting
     )
     {
+        if (key == "kris/act2")
+            return false;
+
         if (
             resting
             && pet.Id == "susie"
